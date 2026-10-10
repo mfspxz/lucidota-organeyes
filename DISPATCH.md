@@ -8,7 +8,9 @@ The dispatcher decides. The operator executes. No judgment calls in between.
 2. Run: `python3 ~/workspace/organeyes/dispatch.py next`
 3. brief-lint every brief in `.ready` — `~/workspace/full-send/brief-lint.sh <brief>` must exit 0.
 4. Spawn EXACTLY one subagent per `.ready` lane. Spawn message carries: the brief path
-   (read in full), the Groq-only policy + skill re-reads, the receipt path
+   (read in full), the Groq-only policy + re-read of `~/workspace/skills/groq/SKILL.md`
+   (NOTE: `~/workspace/self_improvement/skill_improvement/SKILL_IMPROVEMENT.md` does not
+   exist — do not reference it), the receipt path
    `~/workspace/full-send/waves/<wave>/<lane>.done.json`, and the instruction to sign with
    the FULL lane id and verify with `verify-receipt.sh` (must ACCEPT).
 5. Record: `python3 dispatch.py record <wave> <lane...>`
