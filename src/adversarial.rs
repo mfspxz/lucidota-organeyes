@@ -539,7 +539,7 @@ mod tests {
                     &jnode("company:acme", "company", "Acme", ""),
                     &jnode("product:widget", "product", "Widget", ""),
                 ],
-                &[r#"{"from":"company:acme","to":"product:widget","rel":"offers","attrs":{"source":"test","confidence":"very sure"}}"#],
+                &[r#"{"from":"company:acme","to":"product:widget","rel":"offers","sources":[{"report_path":"fixtures/edge.md","claim_ref":"fixtures#E-001","retrieved_at":"2026-10-10"}],"attrs":{"source":"test","confidence":"very sure"}}"#],
             )
             .unwrap();
             assert_eq!(s.edges[0].confidence(), Confidence::Unverified);
@@ -575,7 +575,7 @@ mod tests {
             let err = h15_ingest(
                 &dir,
                 &[&jnode("company:acme", "company", "Acme", "")],
-                &[r#"{"from":"company:acme","rel":"offers","attrs":{"source":"test","confidence":"likely"}}"#],
+                &[r#"{"from":"company:acme","rel":"offers","sources":[{"report_path":"fixtures/edge.md","claim_ref":"fixtures#E-001","retrieved_at":"2026-10-10"}],"attrs":{"source":"test","confidence":"likely"}}"#],
             )
             .unwrap_err();
             assert!(format!("{err:#}").contains("missing field"), "got: {err:#}");
@@ -621,7 +621,7 @@ mod tests {
             let err = h15_ingest(
                 &dir,
                 &[&jnode("company:acme", "company", "Acme", "")],
-                &[r#"{"from":"company:acme","to":"company:ghost","rel":"owns","attrs":{"source":"test","confidence":"confirmed"}}"#],
+                &[r#"{"from":"company:acme","to":"company:ghost","rel":"owns","sources":[{"report_path":"fixtures/edge.md","claim_ref":"fixtures#E-001","retrieved_at":"2026-10-10"}],"attrs":{"source":"test","confidence":"confirmed"}}"#],
             )
             .unwrap_err();
             assert!(err.to_string().contains("unknown endpoint"), "got: {err}");
@@ -829,7 +829,7 @@ mod tests {
             let mut f = fs::File::create(&ep).unwrap();
             writeln!(
                 f,
-                "{{\"from\":\"person:a\",\"to\":\"company:c\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
+                "{{\"from\":\"person:a\",\"to\":\"company:c\",\"rel\":\"owns\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
             )
             .unwrap();
             GraphStore::ingest(&np, &ep).unwrap()
@@ -877,7 +877,7 @@ mod tests {
             let mut f = fs::File::create(&ep).unwrap();
             writeln!(
                 f,
-                "{{\"from\":\"person:a\",\"to\":\"company:c\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
+                "{{\"from\":\"person:a\",\"to\":\"company:c\",\"rel\":\"owns\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
             )
             .unwrap();
             let s2 = GraphStore::ingest(&np, &ep).unwrap();

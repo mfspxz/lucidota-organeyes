@@ -246,7 +246,7 @@ impl GraphStore {
 
     /// Serialize the store as panopticon-schema JSONL:
     /// nodes `{"id","type","label","attrs"}` and edges
-    /// `{"from","to","rel","attrs"}`. Deterministic order (sorted).
+    /// `{"from","to","rel","sources","attrs"}`. Deterministic order (sorted).
     /// Round-trips through `ingest` with an identical graph digest —
     /// OrganEyes is the agency graph's mapping substrate, and the agency
     /// graph already speaks this schema.
@@ -279,6 +279,7 @@ impl GraphStore {
                 "from": e.from,
                 "to": e.to,
                 "rel": e.rel,
+                "sources": e.sources,
                 "attrs": e.attrs,
             }))
             .unwrap_or_default();
@@ -340,7 +341,7 @@ mod tests {
         let mut f = fs::File::create(&ep).unwrap();
         writeln!(
             f,
-            "{{\"from\":\"person:a\",\"to\":\"person:b\",\"rel\":\"mindmelds\"}}"
+            "{{\"from\":\"person:a\",\"to\":\"person:b\",\"rel\":\"mindmelds\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}]}}"
         )
         .unwrap();
         let err = GraphStore::ingest(&np, &ep).unwrap_err();
@@ -367,7 +368,7 @@ mod tests {
         let mut f = fs::File::create(&ep).unwrap();
         writeln!(
             f,
-            "{{\"from\":\"person:a\",\"to\":\"person:ghost\",\"rel\":\"owns\"}}"
+            "{{\"from\":\"person:a\",\"to\":\"person:ghost\",\"rel\":\"owns\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}]}}"
         )
         .unwrap();
         let err = GraphStore::ingest(&np, &ep).unwrap_err();
@@ -413,7 +414,7 @@ mod tests {
         let mut f = fs::File::create(&ep).unwrap();
         writeln!(
             f,
-            "{{\"from\":\"person:a\",\"to\":\"company:c\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
+            "{{\"from\":\"person:a\",\"to\":\"company:c\",\"rel\":\"owns\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
         )
         .unwrap();
         let s = GraphStore::ingest(&np, &ep).unwrap();
@@ -512,7 +513,7 @@ mod tests {
         .unwrap();
         writeln!(
             f,
-            "{{\"id\":\"person:b\",\"type\":\"person\",\"label\":\"B\",\"attrs\":{{\"layer\":\"social\"}}}}"
+            "{{\"id\":\"person:b\",\"type\":\"person\",\"label\":\"B\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"layer\":\"social\"}}}}"
         )
         .unwrap();
         fs::File::create(&ep).unwrap();
@@ -524,7 +525,7 @@ mod tests {
         let mut f = fs::File::create(&np).unwrap();
         writeln!(
             f,
-            "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\",\"attrs\":{{\"layer\":null}}}}"
+            "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"layer\":null}}}}"
         )
         .unwrap();
         let err = GraphStore::ingest(&np, &ep).unwrap_err();

@@ -345,7 +345,7 @@ mod tests {
         let mut f = std::fs::File::create(&ep).unwrap();
         writeln!(
             f,
-            "{{\"from\":\"person:a\",\"to\":\"company:c\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"likely\"}}}}"
+            "{{\"from\":\"person:a\",\"to\":\"company:c\",\"rel\":\"owns\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"confidence\":\"likely\"}}}}"
         )
         .unwrap();
         let s = GraphStore::ingest(&np, &ep).unwrap();
@@ -393,7 +393,7 @@ mod tests {
         let mut f = std::fs::File::create(&ep).unwrap();
         writeln!(
             f,
-            "{{\"from\":\"person:a\",\"to\":\"person:b\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
+            "{{\"from\":\"person:a\",\"to\":\"person:b\",\"rel\":\"owns\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
         )
         .unwrap();
         let s = GraphStore::ingest(&np, &ep).unwrap();

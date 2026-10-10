@@ -203,7 +203,14 @@ fn dfs_chains(
             // Only continue through finding-link relations.
             visited.insert(e.to.clone());
             dfs_chains(
-                store, &e.to, target, link_rels, terminal_rels, max_depth, visited, hops,
+                store,
+                &e.to,
+                target,
+                link_rels,
+                terminal_rels,
+                max_depth,
+                visited,
+                hops,
                 results,
             );
             visited.remove(&e.to);
@@ -243,11 +250,11 @@ pub fn diligence_gaps(store: &GraphStore, threshold: Confidence) -> Vec<&Edge> {
     let mut gaps: Vec<&Edge> = store
         .edges
         .iter()
-        .filter(|e| e.confidence() > threshold)
+        .filter(|e| e.confidence() < threshold)
         .collect();
     gaps.sort_by(|a, b| {
-        a.confidence()
-            .cmp(&b.confidence())
+        b.confidence()
+            .cmp(&a.confidence())
             .then(a.from.cmp(&b.from))
             .then(a.to.cmp(&b.to))
             .then(a.rel.cmp(&b.rel))
@@ -289,7 +296,7 @@ mod tests {
         ] {
             writeln!(
                 f,
-                "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"{rel}\",\"attrs\":{{\"confidence\":\"{conf}\",\"source\":\"test\"}}}}"
+                "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"{rel}\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"confidence\":\"{conf}\",\"source\":\"test\"}}}}"
             )
             .unwrap();
         }
@@ -317,9 +324,11 @@ mod tests {
         let chains = leverage_chains(&s, "person:a", 4);
         // finding:f1 -[amplifies]-> finding:f2 -[evidences]-> person:a
         assert!(!chains.is_empty());
-        assert!(chains
-            .iter()
-            .all(|p| p.hops.last().map(|h| h.to.as_str()) == Some("person:a")));
+        assert!(
+            chains
+                .iter()
+                .all(|p| p.hops.last().map(|h| h.to.as_str()) == Some("person:a"))
+        );
         let rendered: Vec<String> = chains.iter().map(format_path).collect();
         assert!(rendered.iter().any(|p| p.contains("finding:f1")
             && p.contains("amplifies")

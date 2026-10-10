@@ -24,11 +24,11 @@
 {"id":"company:e","type":"company","label":"Epsilon Merge","attrs":{}}
 {"id":"company:f","type":"company","label":"Zeta Sink","attrs":{}}
 {"id":"company:g","type":"company","label":"Eta Feeder","attrs":{}}
-{"from":"company:a","to":"company:b","rel":"owns","attrs":{"source":"fixture","confidence":"confirmed"}}
-{"from":"company:a","to":"company:g","rel":"owns","attrs":{"source":"fixture","confidence":"confirmed"}}
-{"from":"company:b","to":"company:c","rel":"operates","attrs":{"source":"fixture","confidence":"confirmed"}}
-{"from":"company:b","to":"company:d","rel":"operates","attrs":{"source":"fixture","confidence":"confirmed"}}
-{"from":"company:c","to":"company:e","rel":"offers","attrs":{"source":"fixture","confidence":"confirmed"}}
-{"from":"company:d","to":"company:e","rel":"offers","attrs":{"source":"fixture","confidence":"confirmed"}}
-{"from":"company:e","to":"company:f","rel":"owns","attrs":{"source":"fixture","confidence":"confirmed"}}
-{"from":"company:g","to":"company:b","rel":"affiliated_with","attrs":{"source":"fixture","confidence":"confirmed"}}
+{"from":"company:a","to":"company:b","rel":"owns","sources":[{"report_path":"fixtures/edge.md","claim_ref":"fixtures#E-001","retrieved_at":"2026-10-10"}],"attrs":{"source":"fixture","confidence":"confirmed"}}
+{"from":"company:a","to":"company:g","rel":"owns","sources":[{"report_path":"fixtures/edge.md","claim_ref":"fixtures#E-001","retrieved_at":"2026-10-10"}],"attrs":{"source":"fixture","confidence":"confirmed"}}
+{"from":"company:b","to":"company:c","rel":"operates","sources":[{"report_path":"fixtures/edge.md","claim_ref":"fixtures#E-001","retrieved_at":"2026-10-10"}],"attrs":{"source":"fixture","confidence":"confirmed"}}
+{"from":"company:b","to":"company:d","rel":"operates","sources":[{"report_path":"fixtures/edge.md","claim_ref":"fixtures#E-001","retrieved_at":"2026-10-10"}],"attrs":{"source":"fixture","confidence":"confirmed"}}
+{"from":"company:c","to":"company:e","rel":"offers","sources":[{"report_path":"fixtures/edge.md","claim_ref":"fixtures#E-001","retrieved_at":"2026-10-10"}],"attrs":{"source":"fixture","confidence":"confirmed"}}
+{"from":"company:d","to":"company:e","rel":"offers","sources":[{"report_path":"fixtures/edge.md","claim_ref":"fixtures#E-001","retrieved_at":"2026-10-10"}],"attrs":{"source":"fixture","confidence":"confirmed"}}
+{"from":"company:e","to":"company:f","rel":"owns","sources":[{"report_path":"fixtures/edge.md","claim_ref":"fixtures#E-001","retrieved_at":"2026-10-10"}],"attrs":{"source":"fixture","confidence":"confirmed"}}
+{"from":"company:g","to":"company:b","rel":"affiliated_with","sources":[{"report_path":"fixtures/edge.md","claim_ref":"fixtures#E-001","retrieved_at":"2026-10-10"}],"attrs":{"source":"fixture","confidence":"confirmed"}}

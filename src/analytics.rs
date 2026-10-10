@@ -5,7 +5,7 @@
 //! paths (pressure paths). Pure graph algorithms over the store: no
 //! heuristics, no embeddings, no AI. The map is the board; the operator plays.
 
-use crate::digest::{analytic_digest, graph_digest, CODE_VERSION};
+use crate::digest::{CODE_VERSION, analytic_digest, graph_digest};
 use crate::model::Layer;
 use crate::store::GraphStore;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -271,7 +271,11 @@ mod tests {
         let ep = dir.join("e.jsonl");
         let mut f = std::fs::File::create(&np).unwrap();
         for id in ["company:a", "company:b", "company:c"] {
-            writeln!(f, "{{\"id\":\"{id}\",\"type\":\"company\",\"label\":\"{id}\"}}").unwrap();
+            writeln!(
+                f,
+                "{{\"id\":\"{id}\",\"type\":\"company\",\"label\":\"{id}\"}}"
+            )
+            .unwrap();
         }
         let mut f = std::fs::File::create(&ep).unwrap();
         for (from, to) in [
@@ -281,7 +285,7 @@ mod tests {
         ] {
             writeln!(
                 f,
-                "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
+                "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"owns\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
             )
             .unwrap();
         }
@@ -299,13 +303,17 @@ mod tests {
         let ep = dir.join("e.jsonl");
         let mut f = std::fs::File::create(&np).unwrap();
         for id in ["company:x", "company:y", "company:z"] {
-            writeln!(f, "{{\"id\":\"{id}\",\"type\":\"company\",\"label\":\"{id}\"}}").unwrap();
+            writeln!(
+                f,
+                "{{\"id\":\"{id}\",\"type\":\"company\",\"label\":\"{id}\"}}"
+            )
+            .unwrap();
         }
         let mut f = std::fs::File::create(&ep).unwrap();
         for (from, to) in [("company:x", "company:y"), ("company:y", "company:z")] {
             writeln!(
                 f,
-                "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
+                "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"owns\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
             )
             .unwrap();
         }
@@ -337,13 +345,17 @@ mod tests {
         let ep = dir.join("e.jsonl");
         let mut f = std::fs::File::create(&np).unwrap();
         for id in ["company:x", "company:y", "company:z"] {
-            writeln!(f, "{{\"id\":\"{id}\",\"type\":\"company\",\"label\":\"{id}\"}}").unwrap();
+            writeln!(
+                f,
+                "{{\"id\":\"{id}\",\"type\":\"company\",\"label\":\"{id}\"}}"
+            )
+            .unwrap();
         }
         let mut f = std::fs::File::create(&ep).unwrap();
         for (from, to) in [("company:x", "company:y"), ("company:y", "company:z")] {
             writeln!(
                 f,
-                "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
+                "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"owns\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
             )
             .unwrap();
         }
@@ -361,7 +373,11 @@ mod tests {
         let ep = dir.join("e.jsonl");
         let mut f = std::fs::File::create(&np).unwrap();
         for id in ["company:x", "company:y", "company:z"] {
-            writeln!(f, "{{\"id\":\"{id}\",\"type\":\"company\",\"label\":\"{id}\"}}").unwrap();
+            writeln!(
+                f,
+                "{{\"id\":\"{id}\",\"type\":\"company\",\"label\":\"{id}\"}}"
+            )
+            .unwrap();
         }
         let mut f = std::fs::File::create(&ep).unwrap();
         for (from, to) in [
@@ -371,7 +387,7 @@ mod tests {
         ] {
             writeln!(
                 f,
-                "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
+                "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"owns\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
             )
             .unwrap();
         }
@@ -384,9 +400,6 @@ mod tests {
     fn layer_assignment_is_deterministic() {
         let s = line_store();
         // company -> jurisdictional
-        assert_eq!(
-            s.node("company:a").unwrap().layer,
-            Layer::Jurisdictional
-        );
+        assert_eq!(s.node("company:a").unwrap().layer, Layer::Jurisdictional);
     }
 }

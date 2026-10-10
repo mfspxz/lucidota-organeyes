@@ -70,12 +70,7 @@ pub fn verdict_for_edges(algorithm: &str, edges: &[&Edge]) -> (ClaimVerdict, Str
     }
     let sourced = edges
         .iter()
-        .filter(|e| {
-            matches!(
-                e.confidence(),
-                Confidence::Confirmed | Confidence::Likely
-            )
-        })
+        .filter(|e| matches!(e.confidence(), Confidence::Confirmed | Confidence::Likely))
         .count();
     if sourced == edges.len() {
         (
@@ -269,13 +264,17 @@ mod tests {
         let ep = dir.join("e.jsonl");
         let mut f = std::fs::File::create(&np).unwrap();
         for id in ["company:x", "company:y", "company:z"] {
-            writeln!(f, "{{\"id\":\"{id}\",\"type\":\"company\",\"label\":\"{id}\"}}").unwrap();
+            writeln!(
+                f,
+                "{{\"id\":\"{id}\",\"type\":\"company\",\"label\":\"{id}\"}}"
+            )
+            .unwrap();
         }
         let mut f = std::fs::File::create(&ep).unwrap();
         for (from, to) in [("company:x", "company:y"), ("company:y", "company:z")] {
             writeln!(
                 f,
-                "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
+                "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"owns\",\"sources\":[{{\"report_path\":\"fixtures/edge.md\",\"claim_ref\":\"fixtures#E-001\",\"retrieved_at\":\"2026-10-10\"}}],\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
             )
             .unwrap();
         }
@@ -319,14 +318,24 @@ mod tests {
     fn leverage_verdict_is_sourced_on_confirmed_chain() {
         let s = chain_store();
         let vs = leverage_verdicts(&s, 3);
-        let y = vs.iter().find(|v| v.subject.starts_with("company:y")).unwrap();
+        let y = vs
+            .iter()
+            .find(|v| v.subject.starts_with("company:y"))
+            .unwrap();
         assert_eq!(y.verdict, ClaimVerdict::Sourced);
     }
 
     #[test]
     fn path_verdict_follows_weakest_structure() {
         let s = chain_store();
-        let v = path_verdict(&s, &["company:x".to_string(), "company:y".to_string(), "company:z".to_string()]);
+        let v = path_verdict(
+            &s,
+            &[
+                "company:x".to_string(),
+                "company:y".to_string(),
+                "company:z".to_string(),
+            ],
+        );
         assert_eq!(v.verdict, ClaimVerdict::Sourced);
         let v2 = path_verdict(&s, &["company:x".to_string(), "company:z".to_string()]);
         // no direct edge x->z: hops don't match stored edges
