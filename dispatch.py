@@ -95,6 +95,9 @@ def next_wave_dir():
 
 
 def compute(orders, done, dispatched):
+    def wo_done(wo_id):
+        o = orders.get(wo_id)
+        return o is not None and o["lane"] in done
     ready, inflight, blocked = [], [], 0
     for oid in sorted(orders):
         o = orders[oid]
@@ -103,7 +106,7 @@ def compute(orders, done, dispatched):
         if o["lane"] in dispatched:
             inflight.append(o["lane"])
             continue
-        if all(p in done for p in o["prereqs"]):
+        if all(wo_done(p) for p in o["prereqs"]):
             ready.append({"lane": o["lane"], "brief": o["path"]})
         else:
             blocked += 1
