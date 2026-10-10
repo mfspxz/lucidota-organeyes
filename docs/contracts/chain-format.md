@@ -8,7 +8,8 @@
 `_prev_hash`, no digest computation. Its tamper-resistance comes from flock-locked
 appends and monotonic `seq` assignment, not cryptography.
 
-Canonical `ledger.py` record fields:
+Canonical `ledger.py` record fields (callers may add more; these are the
+conventional vocabulary — `verdict` is the trinary `proven`/`disproven`/`unknown`):
 
 | Field | Meaning |
 |---|---|
@@ -24,6 +25,45 @@ Canonical `ledger.py` record fields:
 | `refs` | references (paths, urls) |
 
 Rotation rule: the helper refuses writes at ≥10 GB per file (`ledger-NNNN.jsonl`).
+
+### 1.1 Exact serialization (gaps closed 2026-10-10, F-01 — read from the code)
+
+- **Encoder:** `json.dumps(entry)` with **defaults** — `ensure_ascii=True`
+  (non-ASCII is `\uXXXX`-escaped on disk) and default separators `", "` / `": "`
+  (note the spaces). Ledger bytes are NOT compact-canonical; do not confuse this
+  with the §2.3 hash-chain canonicalization (raw UTF-8, no spaces).
+- **Line framing:** one record per line, `"\n"`-terminated, file opened in
+  `a+` (O_APPEND) with `fsync()` per append.
+- **Field order:** caller dict insertion order is preserved. Auto-assigned `ts`
+  (`entry.setdefault("ts", …)`) is inserted BEFORE `seq`; `seq` is assigned last,
+  so `seq` is always the final key on records the helper timestamps.
+- **`ts` format:** `datetime.now(timezone.utc).isoformat()` →
+  e.g. `2026-10-10T19:42:27.123456+00:00` (numeric `+00:00` offset, microseconds
+  included, never `Z`). A caller-supplied `ts` is passed through **unvalidated**
+  — no normalization, no parse check.
+- **`seq` counting:** `sum(1 for _ in f) + 1` — counts EVERY line including blank
+  ones, per-file, 1-based, computed under an exclusive `flock` so concurrent
+  agents cannot mint duplicate seq numbers (proven under fleet bursts).
+- **File selection:** `ledger-NNNN.jsonl`, zero-padded 4-digit `NNNN` from `0001`;
+  when the active file is ≥ 10 GiB (`10 * 1024**3` bytes) the writer advances to
+  `N+1` and retries.
+- **CLI surface:** `ledger.py '<json entry>'` → prints
+  `ok seq=<seq> file=ledger-<NNNN>.jsonl size=<bytes>` on success; usage error
+  exits 2.
+- **Operational note (not part of the record format):** after each append the
+  helper best-effort spawns `~/workspace/system/ledger-sync.py` in the
+  background (watermarked, idempotent, throttled to one spawn per 90 s) to keep
+  the D1 mirror live; all errors swallowed — the push can never break the local
+  append.
+
+### 1.2 What OrganEyes finding records inherit from this
+
+Finding records reuse the field vocabulary (`ts`, `actor`, `type`, `summary`,
+`detail`, `verdict`, `refs`) and the JSONL one-record-per-line framing, but the
+**chain fields** (`_seq`, `_prev_hash`, `_record_hash`) and the **byte encoding**
+follow §2 exactly — including §2.3's compact raw-UTF-8 canonicalization, which
+deliberately differs from ledger.py's default `json.dumps`. The two formats
+share vocabulary, not bytes.
 
 ## 2. The canonical HASH-chain format: `integrity.append_chained`
 
