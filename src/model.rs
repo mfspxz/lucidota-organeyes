@@ -210,6 +210,18 @@ pub struct Node {
     pub attrs: HashMap<String, serde_json::Value>,
 }
 
+impl Node {
+    /// Explicit node-level confidence, if the ingested data declares one
+    /// (e.g. the agency graph carries `attrs.confidence`). `None` means
+    /// "not declared" — never inferred, never defaulted.
+    pub fn declared_confidence(&self) -> Option<Confidence> {
+        self.attrs
+            .get("confidence")
+            .and_then(|v| v.as_str())
+            .and_then(Confidence::from_str)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Edge {
     pub from: String,

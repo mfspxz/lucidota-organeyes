@@ -7,6 +7,7 @@
 
 use crate::model::{Confidence, Layer};
 use crate::store::GraphStore;
+use crate::verdict::AnalyticVerdict;
 use std::collections::HashMap;
 
 /// Deterministic palette for relationships: hash the rel name into a fixed
@@ -39,7 +40,17 @@ fn esc(s: &str) -> String {
 }
 
 /// Render the whole store as a self-contained HTML board.
-pub fn render_board(store: &GraphStore, title: &str) -> String {
+///
+/// `verdicts` are the claim verdicts (SOURCED/INFERRED/UNKNOWN) for the
+/// analytic outputs, rendered as badges — the board never shows a number
+/// without saying what backs it. `graph_digest` is the content address of
+/// the input graph.
+pub fn render_board(
+    store: &GraphStore,
+    title: &str,
+    verdicts: &[AnalyticVerdict],
+    graph_digest: &str,
+) -> String {
     // Layout: four columns, one per layer; nodes stacked deterministically.
     const COL_W: f64 = 340.0;
     const ROW_H: f64 = 64.0;
@@ -219,6 +230,28 @@ pub fn render_board(store: &GraphStore, title: &str) -> String {
         lx += w + 14.0;
     }
 
+    // Claim-verdict badge panel: every analytic number says what backs it.
+    let mut panel = String::new();
+    panel.push_str("<div class=\"verdicts\"><h2>claim verdicts</h2>");
+    if verdicts.is_empty() {
+        panel.push_str(
+            "<div class=\"vrow\"><span class=\"badge\" style=\"background:#616161\">UNKNOWN</span> \
+             <span>no analytics run — insufficient graph</span></div>",
+        );
+    }
+    for v in verdicts {
+        let color = v.verdict.badge_color();
+        panel.push_str(&format!(
+            "<div class=\"vrow\"><span class=\"badge\" style=\"background:{color}\">{}</span> \
+             <b>{}</b> — {}<br><span class=\"why\">{}</span></div>",
+            v.verdict,
+            esc(&v.analytic),
+            esc(&v.subject),
+            esc(&v.reason)
+        ));
+    }
+    panel.push_str("</div>");
+
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
@@ -226,16 +259,26 @@ pub fn render_board(store: &GraphStore, title: &str) -> String {
          <style>body{{margin:0;background:#f6f1e7;font-family:sans-serif}}\
          .wrap{{padding:24px}}h1{{margin:0 0 4px}}p.sub{{margin:0 0 16px;color:#555}}\
          svg{{background:#fffdf7;border:2px solid #333;border-radius:16px;max-width:100%;height:auto}}\
+         .verdicts{{margin:0 0 16px;padding:12px 16px;background:#fffdf7;border:2px solid #333;border-radius:16px}}\
+         .verdicts h2{{margin:0 0 8px;font-size:15px}}\
+         .vrow{{margin:6px 0;font-size:13px}}\
+         .badge{{display:inline-block;min-width:74px;text-align:center;color:#fff;font-weight:bold;\
+         font-size:11px;padding:2px 8px;border-radius:10px;margin-right:8px}}\
+         .why{{color:#555;font-size:12px}}\
+         code.dig{{font-size:11px;color:#555}}\
          </style>\n</head>\n<body>\n<div class=\"wrap\">\n\
          <h1>🎲 {}</h1>\n\
          <p class=\"sub\">{} nodes · {} edges · neutral map: sourced facts with confidence levels. \
-         Hover any piece or route for detail. Dashed routes are below confirmed confidence.</p>\n\
+         Hover any piece or route for detail. Dashed routes are below confirmed confidence.<br>\
+         <code class=\"dig\">graph sha256: {}</code></p>\n\
+         {panel}\
          <svg viewBox=\"0 0 {width:.0} {height:.0}\">\n{svg}</svg>\n\
          </div>\n</body>\n</html>",
         esc(title),
         esc(title),
         store.nodes.len(),
         store.edges.len(),
+        esc(graph_digest),
     )
 }
 
@@ -262,7 +305,9 @@ mod tests {
         .unwrap();
         let s = GraphStore::ingest(&np, &ep).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let html = render_board(&s, "Test Board");
+        let gd = crate::digest::graph_digest(&s);
+        let verdicts = crate::verdict::leverage_verdicts(&s, 5);
+        let html = render_board(&s, "Test Board", &verdicts, &gd);
         assert!(html.contains("<!DOCTYPE html>"));
         assert!(html.contains("<svg"));
         assert!(html.contains("HUMAN"));
@@ -271,6 +316,10 @@ mod tests {
         assert!(html.contains("C &lt;&amp;&gt;"));
         // no external references
         assert!(!html.contains("http://") && !html.contains("https://"));
+        // verdict badges + graph digest are rendered
+        assert!(html.contains("claim verdicts"));
+        assert!(html.contains("SOURCED")); // likely-confidence edge -> SOURCED
+        assert!(html.contains(&gd[..16]));
     }
 
     #[test]

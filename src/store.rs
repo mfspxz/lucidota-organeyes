@@ -273,7 +273,7 @@ mod tests {
             "{{\"from\":\"person:a\",\"to\":\"company:c\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
         )
         .unwrap();
-        let mut s = GraphStore::ingest(&np, &ep).unwrap();
+        let s = GraphStore::ingest(&np, &ep).unwrap();
         assert_eq!(s.out_edges("person:a").len(), 1);
         assert_eq!(s.in_edges("company:c").len(), 1);
         // serialize -> deserialize -> rebuild index

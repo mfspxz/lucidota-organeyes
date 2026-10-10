@@ -17,6 +17,7 @@ mod judge;
 mod model;
 mod query;
 mod store;
+mod verdict;
 
 use analytics::{betweenness, cut_vertices, layer_cut_vertices, layer_nodes, shortest_path};
 use anyhow::{Context, Result};
@@ -169,6 +170,14 @@ enum Cmd {
         /// Path to a board receipt JSON to check.
         #[arg(long)]
         receipt: Option<PathBuf>,
+    },
+    /// Validate the store with pass/warn/fail severities. fail = structural
+    /// (dangling endpoints, unknown relations, id-prefix mismatch);
+    /// warn = soft (duplicate edges, self-loops, speculative nodes feeding
+    /// analytics, single-source leverage claims). Exit 1 on any fail.
+    Validate {
+        #[arg(long)]
+        db: PathBuf,
     },
 }
 
@@ -550,7 +559,11 @@ fn main() -> Result<()> {
 
         Cmd::Board { db, out, title } => {
             let dbv = load_db(&db)?;
-            let html = render_board(&dbv.store, &title);
+            let store = &dbv.store;
+            let mut verdicts = verdict::leverage_verdicts(store, 5);
+            verdicts.extend(verdict::friction_verdicts(store, &cut_vertices(store)));
+            let gd = digest::graph_digest(store);
+            let html = render_board(store, &title, &verdicts, &gd);
             fs::write(&out, html)
                 .with_context(|| format!("writing board {}", out.display()))?;
             println!(
@@ -638,6 +651,116 @@ fn main() -> Result<()> {
                 println!("receipt {} matches recomputation", rp.display());
             }
             println!("VERIFY OK (code version {})", digest::CODE_VERSION);
+        }
+
+        Cmd::Validate { db } => {
+            let dbv = load_db(&db)?;
+            let store = &dbv.store;
+            let mut fails: Vec<String> = vec![];
+            let mut warns: Vec<String> = vec![];
+
+            // ---- fail: structural (fail-closed at ingest; re-checked here
+            // against hand-edited db files) ----
+            for (id, n) in &store.nodes {
+                if !id.starts_with(n.node_type.id_prefix()) {
+                    fails.push(format!("id '{id}' does not match type prefix"));
+                }
+            }
+            for e in &store.edges {
+                if !model::is_relation(&e.rel) {
+                    fails.push(format!(
+                        "edge {} -[{}]-> {}: unknown relation",
+                        e.from, e.rel, e.to
+                    ));
+                }
+                if store.node(&e.from).is_none() {
+                    fails.push(format!("dangling edge endpoint '{}'", e.from));
+                }
+                if store.node(&e.to).is_none() {
+                    fails.push(format!("dangling edge endpoint '{}'", e.to));
+                }
+            }
+
+            // ---- warn: soft ----
+            let mut seen: HashSet<(String, String, String)> = HashSet::new();
+            for e in &store.edges {
+                let key = (e.from.clone(), e.to.clone(), e.rel.clone());
+                if !seen.insert(key) {
+                    warns.push(format!(
+                        "duplicate edge {} -[{}]-> {} (multiplicity is not redundancy)",
+                        e.from, e.rel, e.to
+                    ));
+                }
+                if e.from == e.to {
+                    warns.push(format!("self-loop on {} (rel {})", e.from, e.rel));
+                }
+            }
+
+            // speculative/unverified nodes feeding the analytics
+            let top: Vec<String> = betweenness(store)
+                .into_iter()
+                .take(5)
+                .map(|(id, _)| id)
+                .collect();
+            for id in &top {
+                let mut nbrs: HashSet<&str> = HashSet::new();
+                for e in store.out_edges(id) {
+                    nbrs.insert(e.to.as_str());
+                }
+                for e in store.in_edges(id) {
+                    nbrs.insert(e.from.as_str());
+                }
+                nbrs.insert(id.as_str());
+                for nid in nbrs {
+                    if let Some(n) = store.node(nid) {
+                        if let Some(c) = n.declared_confidence() {
+                            if matches!(
+                                c,
+                                Confidence::Speculative | Confidence::Unverified
+                            ) {
+                                warns.push(format!(
+                                    "node {nid} declares {c} confidence and touches top-leverage node {id}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+
+            // single-source leverage claims
+            if let Some(top_id) = top.first() {
+                let mut sources: HashSet<&str> = HashSet::new();
+                for e in store.out_edges(top_id) {
+                    sources.insert(e.source());
+                }
+                for e in store.in_edges(top_id) {
+                    sources.insert(e.source());
+                }
+                sources.remove("unknown");
+                if sources.len() == 1 {
+                    warns.push(format!(
+                        "top leverage node {top_id} rests on a single source: {}",
+                        sources.iter().next().unwrap()
+                    ));
+                }
+            }
+
+            for f in &fails {
+                println!("FAIL: {f}");
+            }
+            for w in &warns {
+                println!("WARN: {w}");
+            }
+            println!(
+                "validate: {} fail, {} warn ({} nodes, {} edges)",
+                fails.len(),
+                warns.len(),
+                store.nodes.len(),
+                store.edges.len()
+            );
+            if !fails.is_empty() {
+                std::process::exit(1);
+            }
         }
     }
     Ok(())
