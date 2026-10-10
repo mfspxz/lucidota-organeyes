@@ -10,7 +10,9 @@ The dispatcher decides. The operator executes. No judgment calls in between.
 4. Spawn EXACTLY one subagent per `.ready` lane. Spawn message carries: the brief path
    (read in full), the Groq-only policy + re-read of `~/workspace/skills/groq/SKILL.md`
    (NOTE: `~/workspace/self_improvement/skill_improvement/SKILL_IMPROVEMENT.md` does not
-   exist — do not reference it), the receipt path
+   exist yet — the self-improvement framework names it as its overlay path
+   (`objectives/skill_improvement/CURRENT.md` references it) but no run has materialized it.
+   Do not reference it until it exists), the receipt path
    `~/workspace/full-send/waves/<wave>/<lane>.done.json`, and the instruction to sign with
    the FULL lane id and verify with `verify-receipt.sh` (must ACCEPT).
 5. Record: `python3 dispatch.py record <wave> <lane...>`
