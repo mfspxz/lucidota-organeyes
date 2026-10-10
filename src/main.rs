@@ -312,8 +312,8 @@ fn main() -> Result<()> {
 
         Cmd::Gaps { db, below } => {
             let dbv = load_db(&db)?;
-            let threshold =
-                Confidence::from_str(&below).with_context(|| format!("bad confidence '{below}'"))?;
+            let threshold = Confidence::from_str(&below)
+                .with_context(|| format!("bad confidence '{below}'"))?;
             let gaps = query::diligence_gaps(&dbv.store, threshold);
             if gaps.is_empty() {
                 println!("no edges below {threshold}");
@@ -469,9 +469,8 @@ fn main() -> Result<()> {
                         class_scope: class_scope.clone(),
                     },
                     "reversal" => finding_log::LogKind::Reversal {
-                        supersedes_seq: supersedes.with_context(|| {
-                            "reversal requires --supersedes <seq>"
-                        })?,
+                        supersedes_seq: supersedes
+                            .with_context(|| "reversal requires --supersedes <seq>")?,
                         old_claim: old_claim
                             .clone()
                             .with_context(|| "reversal requires --old-claim")?,
@@ -521,8 +520,7 @@ fn main() -> Result<()> {
                 let text = dbv.log.intoto_export()?;
                 match &out {
                     Some(p) => {
-                        fs::write(p, &text)
-                            .with_context(|| format!("writing {}", p.display()))?;
+                        fs::write(p, &text).with_context(|| format!("writing {}", p.display()))?;
                         println!("in-toto export written: {}", p.display());
                     }
                     None => println!("{text}"),
@@ -605,8 +603,7 @@ fn main() -> Result<()> {
             verdicts.extend(verdict::friction_verdicts(store, &cut_vertices(store)));
             let gd = digest::graph_digest(store);
             let html = render_board(store, &title, &verdicts, &gd);
-            fs::write(&out, html)
-                .with_context(|| format!("writing board {}", out.display()))?;
+            fs::write(&out, html).with_context(|| format!("writing board {}", out.display()))?;
             let runs = analytics::digested_runs(store);
             let receipt = board::board_receipt(&title, &actor, store, &verdicts, &runs);
             let receipt_path = format!("{}.receipt.json", out.display());
@@ -637,7 +634,11 @@ fn main() -> Result<()> {
             );
             // 2. content address of the input graph
             let gd = digest::graph_digest(store);
-            println!("graph digest: {gd} ({} nodes, {} edges)", store.nodes.len(), store.edges.len());
+            println!(
+                "graph digest: {gd} ({} nodes, {} edges)",
+                store.nodes.len(),
+                store.edges.len()
+            );
             // 3. deterministic re-run of the analytics, digested
             let runs = analytics::digested_runs(store);
             println!(
@@ -648,30 +649,12 @@ fn main() -> Result<()> {
             for (name, d) in &runs {
                 println!("{name} digest: {d}");
             }
-            // 4. optional receipt check
+            // 4. optional receipt check (shared with the H-15 tamper suite)
             if let Some(rp) = receipt {
                 let text = fs::read_to_string(&rp)
                     .with_context(|| format!("reading receipt {}", rp.display()))?;
                 let r: serde_json::Value = serde_json::from_str(&text)?;
-                let rgd = r
-                    .get("input_graph_digest")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if rgd != gd {
-                    anyhow::bail!(
-                        "receipt input_graph_digest mismatch: receipt {rgd} vs recomputed {gd}"
-                    );
-                }
-                for (name, d) in &runs {
-                    let rd = r
-                        .get("analytic_digests")
-                        .and_then(|o| o.get(name))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    if rd != d.as_str() {
-                        anyhow::bail!("receipt analytic digest mismatch for '{name}'");
-                    }
-                }
+                digest::verify_board_receipt(&gd, &runs, &r)?;
                 println!("receipt {} matches recomputation", rp.display());
             }
             println!("VERIFY OK (code version {})", digest::CODE_VERSION);

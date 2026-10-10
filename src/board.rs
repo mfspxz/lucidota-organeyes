@@ -39,6 +39,19 @@ fn esc(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// Truncate a label for board display. Truncation is by CHARACTERS, never
+/// bytes: byte-slicing a label with multi-byte UTF-8 at the cut point
+/// panics, and panics on user input are forbidden (docs/contracts/errors.md).
+pub(crate) fn truncate_label(label: &str) -> String {
+    const MAX_CHARS: usize = 34;
+    if label.chars().count() > MAX_CHARS {
+        let kept: String = label.chars().take(MAX_CHARS - 1).collect();
+        format!("{kept}…")
+    } else {
+        label.to_string()
+    }
+}
+
 /// Render the whole store as a self-contained HTML board.
 ///
 /// `verdicts` are the claim verdicts (SOURCED/INFERRED/UNKNOWN) for the
@@ -166,11 +179,7 @@ pub fn render_board(
         for id in &cols[layer] {
             let node = &store.nodes[id.as_str()];
             let (x, y) = pos[id.as_str()];
-            let short = if node.label.len() > 34 {
-                format!("{}…", &node.label[..33])
-            } else {
-                node.label.clone()
-            };
+            let short = truncate_label(&node.label);
             svg.push_str(&format!(
                 "<g><rect x=\"{:.1}\" y=\"{:.1}\" width=\"{NODE_W}\" height=\"{NODE_H}\" rx=\"12\" \
                  fill=\"{}\" stroke=\"#333\" stroke-width=\"1.2\"/>",
@@ -323,8 +332,16 @@ mod tests {
         let np = dir.join("n.jsonl");
         let ep = dir.join("e.jsonl");
         let mut f = std::fs::File::create(&np).unwrap();
-        writeln!(f, "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}").unwrap();
-        writeln!(f, "{{\"id\":\"company:c\",\"type\":\"company\",\"label\":\"C <&>\"}}").unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}"
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"company:c\",\"type\":\"company\",\"label\":\"C <&>\"}}"
+        )
+        .unwrap();
         let mut f = std::fs::File::create(&ep).unwrap();
         writeln!(
             f,
@@ -363,8 +380,16 @@ mod tests {
         let np = dir.join("n.jsonl");
         let ep = dir.join("e.jsonl");
         let mut f = std::fs::File::create(&np).unwrap();
-        writeln!(f, "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}").unwrap();
-        writeln!(f, "{{\"id\":\"person:b\",\"type\":\"person\",\"label\":\"B\"}}").unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}"
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:b\",\"type\":\"person\",\"label\":\"B\"}}"
+        )
+        .unwrap();
         let mut f = std::fs::File::create(&ep).unwrap();
         writeln!(
             f,

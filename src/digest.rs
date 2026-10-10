@@ -74,8 +74,7 @@ pub fn canonical_graph(store: &GraphStore) -> String {
         let n = &store.nodes[id.as_str()];
         let mut attrs: Vec<(&String, &serde_json::Value)> = n.attrs.iter().collect();
         attrs.sort_by(|a, b| a.0.cmp(b.0));
-        let attrs_json: Vec<String> =
-            attrs.iter().map(|(k, v)| format!("{k}={}", v)).collect();
+        let attrs_json: Vec<String> = attrs.iter().map(|(k, v)| format!("{k}={}", v)).collect();
         out.push_str(&format!(
             "n|{}|{:?}|{}|{}|{}\n",
             n.id,
@@ -95,8 +94,7 @@ pub fn canonical_graph(store: &GraphStore) -> String {
     for e in edges {
         let mut attrs: Vec<(&String, &serde_json::Value)> = e.attrs.iter().collect();
         attrs.sort_by(|a, b| a.0.cmp(b.0));
-        let attrs_json: Vec<String> =
-            attrs.iter().map(|(k, v)| format!("{k}={}", v)).collect();
+        let attrs_json: Vec<String> = attrs.iter().map(|(k, v)| format!("{k}={}", v)).collect();
         out.push_str(&format!(
             "e|{}|{}|{}|{}\n",
             e.from,
@@ -130,6 +128,39 @@ pub fn analytic_digest(
     ))
 }
 
+/// Check a board receipt against recomputation: the receipt's
+/// `input_graph_digest` and every `analytic_digests` entry must match what
+/// the current code recomputes from the store. Any tampering with the
+/// receipt — or with the graph after the receipt was cut — fails closed.
+/// This is the exact comparison the `verify --receipt` CLI path runs; the
+/// adversarial tamper suite (H-15) tests this function directly.
+pub fn verify_board_receipt(
+    graph_digest: &str,
+    runs: &[(String, String)],
+    receipt: &serde_json::Value,
+) -> Result<()> {
+    let rgd = receipt
+        .get("input_graph_digest")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if rgd != graph_digest {
+        anyhow::bail!(
+            "receipt input_graph_digest mismatch: receipt {rgd} vs recomputed {graph_digest}"
+        );
+    }
+    for (name, d) in runs {
+        let rd = receipt
+            .get("analytic_digests")
+            .and_then(|o| o.get(name))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if rd != d.as_str() {
+            anyhow::bail!("receipt analytic digest mismatch for '{name}'");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,8 +176,16 @@ mod tests {
         let np = dir.join("n.jsonl");
         let ep = dir.join("e.jsonl");
         let mut f = std::fs::File::create(&np).unwrap();
-        writeln!(f, "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}").unwrap();
-        writeln!(f, "{{\"id\":\"person:b\",\"type\":\"person\",\"label\":\"B\"}}").unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}"
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:b\",\"type\":\"person\",\"label\":\"B\"}}"
+        )
+        .unwrap();
         let mut f = std::fs::File::create(&ep).unwrap();
         writeln!(
             f,
@@ -183,8 +222,14 @@ mod tests {
         let d2 = analytic_digest("betweenness", "abc", "0.1.0", "[(\"x\",1.0)]");
         assert_eq!(d1, d2);
         // different algorithm or code version -> different digest
-        assert_ne!(d1, analytic_digest("cut_vertices", "abc", "0.1.0", "[(\"x\",1.0)]"));
-        assert_ne!(d1, analytic_digest("betweenness", "abc", "0.2.0", "[(\"x\",1.0)]"));
+        assert_ne!(
+            d1,
+            analytic_digest("cut_vertices", "abc", "0.1.0", "[(\"x\",1.0)]")
+        );
+        assert_ne!(
+            d1,
+            analytic_digest("betweenness", "abc", "0.2.0", "[(\"x\",1.0)]")
+        );
     }
 
     #[test]
