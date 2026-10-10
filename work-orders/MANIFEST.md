@@ -1,0 +1,155 @@
+# Work-order manifest — OrganEyes
+
+151 atomic work orders across 8 workstreams. Dependency DAG: A → B → C/D/E; A → F; A → G; all → H.
+
+- [A-01](A/01-baseline-git-status.md) — Record baseline Git status and preserve pre-existing changes.
+- [A-02](A/02-toolchain-verify.md) — Verify Rust toolchain and Cargo version.
+- [A-03](A/03-manifest-inspect.md) — Inspect current Cargo manifest and dependency graph.
+- [A-04](A/04-rfc-seed-verify.md) — Verify all referenced RFC and seed files exist.
+- [A-05](A/05-brief-lint-contract.md) — Inspect full-send brief-lint input contract.
+- [A-06](A/06-receipt-signer-args.md) — Inspect canonical receipt signer arguments.
+- [A-07](A/07-wave-done-verify.md) — Inspect wave-done receipt verification behavior.
+- [A-08](A/08-finding-chain-format.md) — Read existing finding-chain format from ledger.
+- [A-09](A/09-seed-schema-doc.md) — Document current seed JSONL schema.
+- [A-10](A/10-node-id-type.md) — Define stable node identifier type.
+- [A-11](A/11-edge-id-type.md) — Define stable edge identifier type.
+- [A-12](A/12-layer-enum.md) — Define four-layer enum and serialization.
+- [A-13](A/13-confidence-levels.md) — Define six confidence levels and ordering.
+- [A-14](A/14-relationship-vocab.md) — Define controlled relationship vocabulary.
+- [A-15](A/15-source-schema.md) — Define source attribution schema.
+- [A-16](A/16-error-conventions.md) — Define error and diagnostic conventions.
+- [A-17](A/17-freeze-interfaces.md) — Freeze shared module interfaces.
+- [A-18](A/18-known-answer-fixture.md) — Create known-answer graph fixture.
+- [A-19](A/19-malformed-fixture.md) — Create malformed-input fixture.
+- [A-20](A/20-wo-manifest.md) — Create micro-work-order manifest and dependency DAG.
+- [B-01](B/01-node-type.md) — Implement node type.
+- [B-02](B/02-edge-type.md) — Implement edge type.
+- [B-03](B/03-source-ref-type.md) — Implement source reference type.
+- [B-04](B/04-confidence-type.md) — Implement confidence type.
+- [B-05](B/05-layer-parser.md) — Implement layer parser.
+- [B-06](B/06-relationship-parser.md) — Implement relationship parser.
+- [B-07](B/07-node-jsonl-parser.md) — Implement node JSONL parser.
+- [B-08](B/08-edge-jsonl-parser.md) — Implement edge JSONL parser.
+- [B-09](B/09-line-number-errors.md) — Attach line numbers to parsing errors.
+- [B-10](B/10-reject-dup-nodes.md) — Reject duplicate node IDs.
+- [B-11](B/11-reject-dup-edges.md) — Reject duplicate edge IDs.
+- [B-12](B/12-reject-dangling-endpoints.md) — Reject missing endpoint references.
+- [B-13](B/13-reject-bad-confidence.md) — Reject invalid confidence values.
+- [B-14](B/14-reject-missing-sources.md) — Reject missing required sources.
+- [B-15](B/15-self-edge-behavior.md) — Define self-edge behavior.
+- [B-16](B/16-dup-relationship-behavior.md) — Define duplicate relationship behavior.
+- [B-17](B/17-empty-graph-test.md) — Test empty graph ingestion.
+- [B-18](B/18-unicode-test.md) — Test Unicode and escaped strings.
+- [B-19](B/19-deterministic-serialization.md) — Test deterministic serialization.
+- [B-20](B/20-agency-graph-fixture.md) — Load the agency graph into an isolated fixture copy.
+- [C-01](C/01-adjacency-index.md) — Build stable adjacency index.
+- [C-02](C/02-traversal-semantics.md) — Define directed graph traversal semantics.
+- [C-03](C/03-bfs-reachability.md) — Implement breadth-first reachability.
+- [C-04](C/04-shortest-path.md) — Implement shortest directed path.
+- [C-05](C/05-unreachable-test.md) — Test unreachable destinations.
+- [C-06](C/06-tie-breaking-test.md) — Test equal-length path tie-breaking.
+- [C-07](C/07-neighborhoods.md) — Implement relationship neighborhoods.
+- [C-08](C/08-betweenness.md) — Implement directed betweenness centrality.
+- [C-09](C/09-centrality-normalization.md) — Define centrality normalization.
+- [C-10](C/10-centrality-known-values.md) — Test known centrality values.
+- [C-11](C/11-articulation-projection.md) — Implement articulation-point projection.
+- [C-12](C/12-projection-doc.md) — Document directed-to-undirected projection.
+- [C-13](C/13-disconnected-test.md) — Test disconnected components.
+- [C-14](C/14-isolated-test.md) — Test isolated vertices.
+- [C-15](C/15-hub-test.md) — Test high-degree hubs.
+- [C-16](C/16-per-layer-failure.md) — Implement per-layer failure analysis.
+- [C-17](C/17-leverage-chains.md) — Implement leverage-chain traversal.
+- [C-18](C/18-blast-radius.md) — Implement blast-radius queries.
+- [C-19](C/19-benchmark.md) — Benchmark the seeded graph.
+- [C-20](C/20-independent-verify.md) — Verify three analytics outputs independently.
+- [D-01](D/01-cli-root.md) — Implement CLI root and help.
+- [D-02](D/02-ingest-cmd.md) — Implement ingest command.
+- [D-03](D/03-query-cmd.md) — Implement query command.
+- [D-04](D/04-layers-cmd.md) — Implement layers command.
+- [D-05](D/05-leverage-cmd.md) — Implement leverage command.
+- [D-06](D/06-friction-cmd.md) — Implement friction command.
+- [D-07](D/07-path-cmd.md) — Implement path command.
+- [D-08](D/08-gaps-cmd.md) — Implement gaps command.
+- [D-09](D/09-chains-cmd.md) — Implement chains command.
+- [D-10](D/10-board-cmd-iface.md) — Implement board command interface.
+- [D-11](D/11-brief-cmd-iface.md) — Implement brief command interface.
+- [D-12](D/12-log-cmd-iface.md) — Implement log command interface.
+- [D-13](D/13-log-verify-cmd.md) — Implement log verification command.
+- [D-14](D/14-jsonl-output-schema.md) — Define JSONL output schema.
+- [D-15](D/15-pretty-output.md) — Implement pretty-output option.
+- [D-16](D/16-exit-code-contract.md) — Define exit-code contract.
+- [D-17](D/17-golden-output-tests.md) — Add golden-output tests.
+- [D-18](D/18-ambiguous-names-test.md) — Test ambiguous entity names.
+- [D-19](D/19-gap-count-reconcile.md) — Reconcile the expected 14-edge gap count.
+- [D-20](D/20-competitor-path-verify.md) — Verify competitor-to-product path against sourced edges.
+- [E-01](E/01-board-serialization.md) — Define graph-to-board serialization.
+- [E-02](E/02-embed-safely.md) — Embed graph data safely.
+- [E-03](E/03-layer-colors.md) — Implement layer color mapping.
+- [E-04](E/04-render-nodes.md) — Render graph nodes.
+- [E-05](E/05-render-relationships.md) — Render labeled relationships.
+- [E-06](E/06-pan-zoom.md) — Implement pan and zoom.
+- [E-07](E/07-node-selection.md) — Implement node selection.
+- [E-08](E/08-relationship-inspection.md) — Implement relationship inspection.
+- [E-09](E/09-entity-search.md) — Implement entity search.
+- [E-10](E/10-layer-filters.md) — Implement layer filters.
+- [E-11](E/11-provenance-display.md) — Display provenance and confidence.
+- [E-12](E/12-escape-hostile-labels.md) — Escape hostile labels and descriptions.
+- [E-13](E/13-zero-external-assets.md) — Verify zero external asset references.
+- [E-14](E/14-empty-large-test.md) — Test empty and large-label graphs.
+- [E-15](E/15-seeded-nodes-verify.md) — Verify all expected seeded nodes appear.
+- [E-16](E/16-console-network-checks.md) — Run browser console and network checks where tooling exists.
+- [F-01](F/01-ledger-format-spec.md) — Read and specify canonical ledger format.
+- [F-02](F/02-finding-record.md) — Define finding record.
+- [F-03](F/03-canonical-serialization.md) — Implement canonical serialization.
+- [F-04](F/04-hash-computation.md) — Implement hash computation.
+- [F-05](F/05-prev-link.md) — Link each record to its predecessor.
+- [F-06](F/06-append-op.md) — Implement append operation.
+- [F-07](F/07-chain-verification.md) — Implement full-chain verification.
+- [F-08](F/08-detect-modified.md) — Detect modified records.
+- [F-09](F/09-detect-missing.md) — Detect missing records.
+- [F-10](F/10-detect-reordered.md) — Detect reordered records.
+- [F-11](F/11-three-record-test.md) — Test three-record valid chain.
+- [F-12](F/12-tampered-chain-test.md) — Test tampered temporary chain.
+- [F-13](F/13-malformed-test.md) — Test malformed record handling.
+- [F-14](F/14-concurrent-append.md) — Test concurrent append safety for the supported deployment model.
+- [F-15](F/15-chain-limits-doc.md) — Document what a hash chain cannot prove.
+- [G-01](G/01-groq-integration-inspect.md) — Inspect installed Groq integration.
+- [G-02](G/02-groq-credentials-inspect.md) — Inspect existing Groq credentials without printing them.
+- [G-03](G/03-groq-models-list.md) — Retrieve currently available Groq model identifiers when authorized.
+- [G-04](G/04-groq-model-select.md) — Select the strongest suitable available Groq model for coding and reasoning.
+- [G-05](G/05-model-selection-evidence.md) — Record model selection evidence.
+- [G-06](G/06-hypothesis-trait.md) — Define hypothesis-scoring trait.
+- [G-07](G/07-brief-trait.md) — Define brief-generation trait.
+- [G-08](G/08-deterministic-stub.md) — Implement deterministic AI stub.
+- [G-09](G/09-stub-no-creds-test.md) — Test stub with no credentials.
+- [G-10](G/10-stub-no-network-proof.md) — Prove stub performs no network calls.
+- [G-11](G/11-groq-adapter.md) — Implement Groq-only provider adapter.
+- [G-12](G/12-response-schema-validation.md) — Validate response schemas.
+- [G-13](G/13-size-bounds.md) — Bound request and response sizes.
+- [G-14](G/14-timeout-ratelimit.md) — Implement timeout and rate-limit handling.
+- [G-15](G/15-no-silent-fallback.md) — Reject silent cross-provider fallback.
+- [G-16](G/16-untrusted-input.md) — Treat graph text as untrusted model input.
+- [G-17](G/17-no-fact-mutation.md) — Prevent model output from directly mutating authoritative facts.
+- [G-18](G/18-groq-smoke-test.md) — Run real Groq smoke test if credentials and quota permit.
+- [G-19](G/19-provider-verification-state.md) — Record actual provider verification state.
+- [H-01](H/01-acceptance-demo.md) — Implement sourced acceptance demo.
+- [H-02](H/02-founder-chain-evidence.md) — Generate founder leverage-chain evidence where supported.
+- [H-03](H/03-human-spof-evidence.md) — Generate HUMAN-layer failure analysis.
+- [H-04](H/04-competitor-path-evidence.md) — Generate competitor path evidence or explicit absence.
+- [H-05](H/05-board-artifact.md) — Generate board artifact.
+- [H-06](H/06-install-docs.md) — Write installation and CLI documentation.
+- [H-07](H/07-schema-docs.md) — Document schema and confidence semantics.
+- [H-08](H/08-groq-policy-docs.md) — Document Groq-only inference policy.
+- [H-09](H/09-offline-docs.md) — Document offline operation and security limitations.
+- [H-10](H/10-run-formatter.md) — Run formatter.
+- [H-11](H/11-full-test-suite.md) — Run complete test suite.
+- [H-12](H/12-release-build.md) — Run release build.
+- [H-13](H/13-clippy-deny.md) — Run Clippy with warnings denied.
+- [H-14](H/14-secret-dep-checks.md) — Run secret and dependency checks.
+- [H-15](H/15-adversarial-fixtures.md) — Run adversarial fixture suite.
+- [H-16](H/16-receipt-signature-verify.md) — Verify lane receipt signatures.
+- [H-17](H/17-retest-integrated.md) — Re-run tests against integrated HEAD.
+- [H-18](H/18-selective-staging-review.md) — Review selective staging.
+- [H-19](H/19-commit-work.md) — Commit completed work.
+- [H-20](H/20-git-status-verify.md) — Verify final Git status and commit history.
+- [H-21](H/21-completion-report.md) — Produce evidence-backed completion report.
