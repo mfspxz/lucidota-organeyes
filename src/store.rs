@@ -5,7 +5,7 @@
 //! exist. After ingest, the store is a closed, queryable world — the core
 //! never guesses, never fetches, never hallucinates.
 
-use crate::model::{is_relation, Confidence, Edge, Layer, Node, NodeType};
+use crate::model::{Confidence, Edge, Layer, Node, NodeType, is_relation};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -22,6 +22,22 @@ pub struct GraphStore {
     /// Reverse adjacency: to_id -> indices into `edges`.
     #[serde(skip)]
     in_adj: HashMap<String, Vec<usize>>,
+}
+
+/// Strict layer parser per `docs/contracts/layers.md` (B-05).
+///
+/// Matching is exact and case-sensitive on the four canonical strings.
+/// Anything else is a parse error — the contract forbids coercion,
+/// guessing, or defaulting (silent coercion is how a neutral map starts
+/// taking sides). The offending value is reported verbatim in the error.
+pub fn parse_layer(s: &str) -> Result<Layer> {
+    match s {
+        "human" => Ok(Layer::Human),
+        "technical" => Ok(Layer::Technical),
+        "jurisdictional" => Ok(Layer::Jurisdictional),
+        "market" => Ok(Layer::Market),
+        _ => anyhow::bail!("unknown layer '{}' [E_VOCAB]", s),
+    }
 }
 
 impl GraphStore {
@@ -42,10 +58,9 @@ impl GraphStore {
             }
             let raw: RawNode = serde_json::from_str(line)
                 .with_context(|| format!("parsing node line {}", i + 1))?;
-            let node_type =
-                NodeType::from_str(&raw.node_type).with_context(|| {
-                    format!("node line {}: unknown type '{}'", i + 1, raw.node_type)
-                })?;
+            let node_type = NodeType::from_str(&raw.node_type).with_context(|| {
+                format!("node line {}: unknown type '{}'", i + 1, raw.node_type)
+            })?;
             if !raw.id.starts_with(node_type.id_prefix()) {
                 anyhow::bail!(
                     "node line {}: id '{}' does not match type prefix '{}'",
@@ -57,14 +72,21 @@ impl GraphStore {
             if store.nodes.contains_key(&raw.id) {
                 anyhow::bail!("node line {}: duplicate id '{}'", i + 1, raw.id);
             }
-            // Layer assignment (deterministic): explicit attrs.layer wins,
-            // otherwise the node type maps. Finding nodes refine below.
-            let layer = raw
-                .attrs
-                .get("layer")
-                .and_then(|v| v.as_str())
-                .and_then(Layer::from_str)
-                .unwrap_or_else(|| Layer::base_for(node_type));
+            // Layer assignment (B-05, strict per docs/contracts/layers.md):
+            // explicit attrs.layer is parsed exactly — unknown strings are
+            // ingest errors with the 1-based line number (supersedes the old
+            // silent-fallback drift). Absent layer defaults to the type base.
+            let layer = match raw.attrs.get("layer") {
+                None => Layer::base_for(node_type),
+                Some(v) => match v.as_str() {
+                    Some(s) => parse_layer(s)
+                        .with_context(|| format!("node line {}", i + 1))?,
+                    None => anyhow::bail!(
+                        "node line {}: invalid layer type (expected string) [E_VOCAB]",
+                        i + 1
+                    ),
+                },
+            };
             store.nodes.insert(
                 raw.id.clone(),
                 Node {
@@ -94,11 +116,7 @@ impl GraphStore {
                 );
             }
             if !store.nodes.contains_key(&edge.from) {
-                anyhow::bail!(
-                    "edge line {}: unknown endpoint '{}'",
-                    i + 1,
-                    edge.from
-                );
+                anyhow::bail!("edge line {}: unknown endpoint '{}'", i + 1, edge.from);
             }
             if !store.nodes.contains_key(&edge.to) {
                 anyhow::bail!("edge line {}: unknown endpoint '{}'", i + 1, edge.to);
@@ -152,10 +170,7 @@ impl GraphStore {
 
     fn add_edge(&mut self, edge: Edge) {
         let idx = self.edges.len();
-        self.out_adj
-            .entry(edge.from.clone())
-            .or_default()
-            .push(idx);
+        self.out_adj.entry(edge.from.clone()).or_default().push(idx);
         self.in_adj.entry(edge.to.clone()).or_default().push(idx);
         self.edges.push(edge);
     }
@@ -303,10 +318,22 @@ mod tests {
         let np = dir.join("n.jsonl");
         let ep = dir.join("e.jsonl");
         let mut f = fs::File::create(&np).unwrap();
-        writeln!(f, "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}").unwrap();
-        writeln!(f, "{{\"id\":\"person:b\",\"type\":\"person\",\"label\":\"B\"}}").unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}"
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:b\",\"type\":\"person\",\"label\":\"B\"}}"
+        )
+        .unwrap();
         let mut f = fs::File::create(&ep).unwrap();
-        writeln!(f, "{{\"from\":\"person:a\",\"to\":\"person:b\",\"rel\":\"mindmelds\"}}").unwrap();
+        writeln!(
+            f,
+            "{{\"from\":\"person:a\",\"to\":\"person:b\",\"rel\":\"mindmelds\"}}"
+        )
+        .unwrap();
         let err = GraphStore::ingest(&np, &ep).unwrap_err();
         assert!(err.to_string().contains("controlled vocabulary"));
         let _ = fs::remove_dir_all(&dir);
@@ -319,9 +346,17 @@ mod tests {
         let np = dir.join("n.jsonl");
         let ep = dir.join("e.jsonl");
         let mut f = fs::File::create(&np).unwrap();
-        writeln!(f, "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}").unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}"
+        )
+        .unwrap();
         let mut f = fs::File::create(&ep).unwrap();
-        writeln!(f, "{{\"from\":\"person:a\",\"to\":\"person:ghost\",\"rel\":\"owns\"}}").unwrap();
+        writeln!(
+            f,
+            "{{\"from\":\"person:a\",\"to\":\"person:ghost\",\"rel\":\"owns\"}}"
+        )
+        .unwrap();
         let err = GraphStore::ingest(&np, &ep).unwrap_err();
         assert!(err.to_string().contains("unknown endpoint"));
         let _ = fs::remove_dir_all(&dir);
@@ -334,7 +369,11 @@ mod tests {
         let np = dir.join("n.jsonl");
         let ep = dir.join("e.jsonl");
         let mut f = fs::File::create(&np).unwrap();
-        writeln!(f, "{{\"id\":\"product:a\",\"type\":\"person\",\"label\":\"A\"}}").unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"product:a\",\"type\":\"person\",\"label\":\"A\"}}"
+        )
+        .unwrap();
         fs::File::create(&ep).unwrap();
         let err = GraphStore::ingest(&np, &ep).unwrap_err();
         assert!(err.to_string().contains("does not match type prefix"));
@@ -348,8 +387,16 @@ mod tests {
         let np = dir.join("n.jsonl");
         let ep = dir.join("e.jsonl");
         let mut f = fs::File::create(&np).unwrap();
-        writeln!(f, "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}").unwrap();
-        writeln!(f, "{{\"id\":\"company:c\",\"type\":\"company\",\"label\":\"C\"}}").unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}"
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"company:c\",\"type\":\"company\",\"label\":\"C\"}}"
+        )
+        .unwrap();
         let mut f = fs::File::create(&ep).unwrap();
         writeln!(
             f,
@@ -398,6 +445,7 @@ mod tests {
                 from: "person:a".into(),
                 to: "company:c".into(),
                 rel: "owns".into(),
+                sources: vec![crate::model::source::SourceRef::fixture()],
                 attrs,
             }],
         );
@@ -419,4 +467,69 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn layer_parse() {
+        // canonical four: exact match only
+        assert_eq!(parse_layer("human").unwrap(), Layer::Human);
+        assert_eq!(parse_layer("technical").unwrap(), Layer::Technical);
+        assert_eq!(
+            parse_layer("jurisdictional").unwrap(),
+            Layer::Jurisdictional
+        );
+        assert_eq!(parse_layer("market").unwrap(), Layer::Market);
+        // rejects: wrong case, surrounding whitespace, empty, unknown —
+        // offending value reported verbatim (layers.md §3)
+        for bad in ["HUMAN", "Human", "human ", " human", "", "social"] {
+            let err = parse_layer(bad).unwrap_err();
+            assert!(
+                err.to_string().contains(&format!("unknown layer '{}'", bad)),
+                "bad input {:?} gave: {}",
+                bad,
+                err
+            );
+        }
+        // ingest: unknown attrs.layer is an error with the 1-based line number
+        let dir = std::env::temp_dir().join("orgmap-test-layer");
+        let _ = fs::create_dir_all(&dir);
+        let np = dir.join("n.jsonl");
+        let ep = dir.join("e.jsonl");
+        let mut f = fs::File::create(&np).unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}"
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:b\",\"type\":\"person\",\"label\":\"B\",\"attrs\":{{\"layer\":\"social\"}}}}"
+        )
+        .unwrap();
+        fs::File::create(&ep).unwrap();
+        let err = GraphStore::ingest(&np, &ep).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("node line 2"), "got: {msg}");
+        assert!(msg.contains("unknown layer 'social'"), "got: {msg}");
+        // non-string layer is an error too (invalid_layer_type)
+        let mut f = fs::File::create(&np).unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\",\"attrs\":{{\"layer\":null}}}}"
+        )
+        .unwrap();
+        let err = GraphStore::ingest(&np, &ep).unwrap_err();
+        assert!(
+            err.to_string().contains("invalid layer type"),
+            "got: {err}"
+        );
+        // absent layer still falls back to the type base (not an error)
+        let mut f = fs::File::create(&np).unwrap();
+        writeln!(
+            f,
+            "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}"
+        )
+        .unwrap();
+        let s = GraphStore::ingest(&np, &ep).unwrap();
+        assert_eq!(s.node("person:a").unwrap().layer, Layer::Human);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
