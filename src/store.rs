@@ -220,6 +220,50 @@ impl GraphStore {
         warns
     }
 
+    /// Serialize the store as panopticon-schema JSONL:
+    /// nodes `{"id","type","label","attrs"}` and edges
+    /// `{"from","to","rel","attrs"}`. Deterministic order (sorted).
+    /// Round-trips through `ingest` with an identical graph digest —
+    /// OrganEyes is the agency graph's mapping substrate, and the agency
+    /// graph already speaks this schema.
+    pub fn to_panopticon(&self) -> (String, String) {
+        let mut ids: Vec<&String> = self.nodes.keys().collect();
+        ids.sort();
+        let mut nodes_text = String::new();
+        for id in ids {
+            let n = &self.nodes[id.as_str()];
+            let line = serde_json::to_string(&serde_json::json!({
+                "id": n.id,
+                "type": n.node_type,
+                "label": n.label,
+                "attrs": n.attrs,
+            }))
+            .unwrap_or_default();
+            nodes_text.push_str(&line);
+            nodes_text.push('\n');
+        }
+        let mut edges: Vec<&Edge> = self.edges.iter().collect();
+        edges.sort_by(|a, b| {
+            a.from
+                .cmp(&b.from)
+                .then(a.to.cmp(&b.to))
+                .then(a.rel.cmp(&b.rel))
+        });
+        let mut edges_text = String::new();
+        for e in edges {
+            let line = serde_json::to_string(&serde_json::json!({
+                "from": e.from,
+                "to": e.to,
+                "rel": e.rel,
+                "attrs": e.attrs,
+            }))
+            .unwrap_or_default();
+            edges_text.push_str(&line);
+            edges_text.push('\n');
+        }
+        (nodes_text, edges_text)
+    }
+
     #[cfg(test)]
     pub fn from_parts(nodes: Vec<Node>, edges: Vec<Edge>) -> Self {
         // Test-only: production ingest goes through `ingest` (boundary
@@ -320,6 +364,58 @@ mod tests {
         let mut s2: GraphStore = serde_json::from_str(&json).unwrap();
         s2.rebuild_index();
         assert_eq!(s2.out_edges("person:a").len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn panopticon_export_roundtrips_with_same_digest() {
+        use crate::digest::graph_digest;
+        let dir = std::env::temp_dir().join("orgmap-test-5");
+        let _ = fs::create_dir_all(&dir);
+        let mut attrs = HashMap::new();
+        attrs.insert(
+            "confidence".to_string(),
+            serde_json::Value::String("confirmed".to_string()),
+        );
+        let s = GraphStore::from_parts(
+            vec![
+                Node {
+                    id: "person:a".into(),
+                    node_type: NodeType::Person,
+                    label: "A".into(),
+                    layer: Layer::Human,
+                    attrs: HashMap::new(),
+                },
+                Node {
+                    id: "company:c".into(),
+                    node_type: NodeType::Company,
+                    label: "C".into(),
+                    layer: Layer::Jurisdictional,
+                    attrs: HashMap::new(),
+                },
+            ],
+            vec![Edge {
+                from: "person:a".into(),
+                to: "company:c".into(),
+                rel: "owns".into(),
+                attrs,
+            }],
+        );
+        let (nt, et) = s.to_panopticon();
+        // panopticon schema shape
+        let n0: serde_json::Value = serde_json::from_str(nt.lines().next().unwrap()).unwrap();
+        assert!(n0.get("id").is_some() && n0.get("type").is_some());
+        assert!(n0.get("label").is_some() && n0.get("attrs").is_some());
+        let e0: serde_json::Value = serde_json::from_str(et.lines().next().unwrap()).unwrap();
+        assert!(e0.get("from").is_some() && e0.get("to").is_some());
+        assert!(e0.get("rel").is_some() && e0.get("attrs").is_some());
+        // round-trip: write, re-ingest, digests must match
+        let np = dir.join("n.jsonl");
+        let ep = dir.join("e.jsonl");
+        fs::write(&np, &nt).unwrap();
+        fs::write(&ep, &et).unwrap();
+        let s2 = GraphStore::ingest(&np, &ep).unwrap();
+        assert_eq!(graph_digest(&s), graph_digest(&s2));
         let _ = fs::remove_dir_all(&dir);
     }
 

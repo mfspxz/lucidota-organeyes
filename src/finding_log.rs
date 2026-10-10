@@ -117,11 +117,6 @@ impl FindingLog {
         FindingLog { entries: vec![] }
     }
 
-    /// Append a finding. Returns the new entry's sequence number.
-    pub fn append(&mut self, actor: &str, text: &str) -> Result<u64> {
-        self.append_kind(actor, text, LogKind::Finding)
-    }
-
     /// Append an entry of any kind. A reversal must name an existing
     /// sequence number; a fix-verification carries instance-only scope
     /// unless the caller explicitly widens it after a re-attack sign-off.
@@ -219,8 +214,8 @@ mod tests {
     #[test]
     fn append_and_verify_roundtrip() {
         let mut log = FindingLog::new();
-        log.append("tester", "first finding").unwrap();
-        log.append("tester", "second finding").unwrap();
+        log.append_kind("tester", "first finding", LogKind::Finding).unwrap();
+        log.append_kind("tester", "second finding", LogKind::Finding).unwrap();
         assert!(log.verify().is_ok());
         assert_eq!(log.entries.len(), 2);
         assert_eq!(log.entries[0].seq, 0);
@@ -230,7 +225,7 @@ mod tests {
     #[test]
     fn tampering_breaks_verification() {
         let mut log = FindingLog::new();
-        log.append("tester", "first finding").unwrap();
+        log.append_kind("tester", "first finding", LogKind::Finding).unwrap();
         log.entries[0].text = "edited finding".to_string();
         assert!(log.verify().is_err());
     }
@@ -244,7 +239,7 @@ mod tests {
     #[test]
     fn reversal_links_to_original_claim() {
         let mut log = FindingLog::new();
-        log.append("tester", "betweenness fix verified GREEN").unwrap();
+        log.append_kind("tester", "betweenness fix verified GREEN", LogKind::Finding).unwrap();
         let seq = log
             .append_kind(
                 "tester",
@@ -310,7 +305,7 @@ mod tests {
     fn kind_change_breaks_chain() {
         // Re-labeling a finding as a verified fix must not verify clean.
         let mut log = FindingLog::new();
-        log.append("tester", "first finding").unwrap();
+        log.append_kind("tester", "first finding", LogKind::Finding).unwrap();
         log.entries[0].kind = LogKind::FixVerification {
             claim: "sneaky".into(),
             proof: "none".into(),
@@ -330,7 +325,7 @@ mod tests {
     #[test]
     fn intoto_export_is_honestly_unsigned() {
         let mut log = FindingLog::new();
-        log.append("tester", "first finding").unwrap();
+        log.append_kind("tester", "first finding", LogKind::Finding).unwrap();
         let text = log.intoto_export().unwrap();
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["_type"], "https://in-toto.io/Statement/v1");

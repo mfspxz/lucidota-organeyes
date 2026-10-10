@@ -191,6 +191,16 @@ enum Cmd {
         #[arg(long)]
         db: PathBuf,
     },
+    /// Export the store as panopticon-schema JSONL (nodes.jsonl/edges.jsonl).
+    /// Round-trips through ingest with an identical graph digest.
+    ExportGraph {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        nodes_out: PathBuf,
+        #[arg(long)]
+        edges_out: PathBuf,
+    },
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -637,30 +647,12 @@ fn main() -> Result<()> {
             for (name, d) in &runs {
                 println!("{name} digest: {d}");
             }
-            // 4. optional receipt check
+            // 4. optional receipt check (shared with the H-15 tamper suite)
             if let Some(rp) = receipt {
                 let text = fs::read_to_string(&rp)
                     .with_context(|| format!("reading receipt {}", rp.display()))?;
                 let r: serde_json::Value = serde_json::from_str(&text)?;
-                let rgd = r
-                    .get("input_graph_digest")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if rgd != gd {
-                    anyhow::bail!(
-                        "receipt input_graph_digest mismatch: receipt {rgd} vs recomputed {gd}"
-                    );
-                }
-                for (name, d) in &runs {
-                    let rd = r
-                        .get("analytic_digests")
-                        .and_then(|o| o.get(name))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    if rd != d.as_str() {
-                        anyhow::bail!("receipt analytic digest mismatch for '{name}'");
-                    }
-                }
+                digest::verify_board_receipt(&gd, &runs, &r)?;
                 println!("receipt {} matches recomputation", rp.display());
             }
             println!("VERIFY OK (code version {})", digest::CODE_VERSION);
@@ -713,6 +705,27 @@ fn main() -> Result<()> {
             if !fails.is_empty() {
                 std::process::exit(1);
             }
+        }
+
+        Cmd::ExportGraph {
+            db,
+            nodes_out,
+            edges_out,
+        } => {
+            let dbv = load_db(&db)?;
+            let store = &dbv.store;
+            let (nodes_text, edges_text) = store.to_panopticon();
+            fs::write(&nodes_out, &nodes_text)
+                .with_context(|| format!("writing {}", nodes_out.display()))?;
+            fs::write(&edges_out, &edges_text)
+                .with_context(|| format!("writing {}", edges_out.display()))?;
+            println!(
+                "exported {} nodes -> {}, {} edges -> {} (panopticon schema)",
+                store.nodes.len(),
+                nodes_out.display(),
+                store.edges.len(),
+                edges_out.display()
+            );
         }
     }
     Ok(())
