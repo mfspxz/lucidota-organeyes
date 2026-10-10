@@ -5,7 +5,10 @@ The dispatcher decides. The operator executes. No judgment calls in between.
 ## The loop (event-driven, no timers)
 1. Wake on the `fullsend-wave-done` hook (new `*.done.json` under `~/workspace/full-send/waves/organeyes-w*/`)
    or on any lane completion handoff.
-2. Run: `python3 ~/workspace/organeyes/dispatch.py next`
+2. Check for a hook-written plan: `waves/organeyes-w<N>/next-wave.json`. If it exists, follow it
+   (reconcile its lanes against in-flight/dispatched first — kills duplicates). The hook plans,
+   the main agent dispatches; both derive from the same DAG so they agree.
+3. Otherwise run: `python3 ~/workspace/organeyes/dispatch.py next`
 3. brief-lint every brief in `.ready` — `~/workspace/full-send/brief-lint.sh <brief>` must exit 0.
 4. Spawn EXACTLY one subagent per `.ready` lane. Spawn message carries: the brief path
    (read in full), the Groq-only policy + re-read of `~/workspace/skills/groq/SKILL.md`
