@@ -1,0 +1,18 @@
+{
+ "dispatched": [
+  "organeyes-a-01-baseline-git-status",
+  "organeyes-a-05-brief-lint-contract",
+  "organeyes-a-06-receipt-signer-args",
+  "organeyes-a-07-wave-done-verify",
+  "organeyes-a-08-finding-chain-format"
+ ],
+ "waves": {
+  "organeyes-w1a": [
+   "organeyes-a-01-baseline-git-status",
+   "organeyes-a-05-brief-lint-contract",
+   "organeyes-a-06-receipt-signer-args",
+   "organeyes-a-07-wave-done-verify",
+   "organeyes-a-08-finding-chain-format"
+  ]
+ }
+}
