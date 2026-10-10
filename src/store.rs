@@ -121,7 +121,16 @@ impl GraphStore {
             if !store.nodes.contains_key(&edge.to) {
                 anyhow::bail!("edge line {}: unknown endpoint '{}'", i + 1, edge.to);
             }
-            store.add_edge(edge);
+            // A-11: one edge per (from, rel, to) triple — the triple is the
+            // identity. A second record asserting the same triple does NOT
+            // create a new edge; it appends to the existing edge's source
+            // attributions (B-03). (from_parts is the test-only backdoor and
+            // keeps raw multiplicity for adversarial tests.)
+            if let Some(existing) = store.edges.iter_mut().find(|e| e.id == edge.id) {
+                existing.sources.extend(edge.sources);
+            } else {
+                store.add_edge(edge);
+            }
         }
 
         // Finding-layer inheritance: a finding with no explicit layer takes
@@ -335,7 +344,11 @@ mod tests {
         )
         .unwrap();
         let err = GraphStore::ingest(&np, &ep).unwrap_err();
-        assert!(err.to_string().contains("controlled vocabulary"));
+        // B-02: rejection moved from ingest to edge construction; the
+        // diagnostic is the canonical E_VOCAB form (relationships.md).
+        // anyhow's Display shows only the outer context — Debug carries the
+        // cause chain.
+        assert!(format!("{err:?}").contains("unknown relationship 'mindmelds'"));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -441,13 +454,11 @@ mod tests {
                     attrs: HashMap::new(),
                 },
             ],
-            vec![Edge {
-                from: "person:a".into(),
-                to: "company:c".into(),
-                rel: "owns".into(),
-                sources: vec![crate::model::source::SourceRef::fixture()],
-                attrs,
-            }],
+            // B-02: Edge IDs are derived by the constructor from the triple.
+            vec![Edge::new("person:a", "owns", "company:c")
+                .unwrap()
+                .with_sources(vec![crate::model::source::SourceRef::fixture()])
+                .with_attrs(attrs)],
         );
         let (nt, et) = s.to_panopticon();
         // panopticon schema shape

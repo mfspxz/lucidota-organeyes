@@ -6,6 +6,7 @@
 //! `judge.rs` and is never consulted by this module.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt;
 
@@ -469,16 +470,410 @@ impl Node {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Per-edge source attribution (work order B-03, contract
+/// `docs/contracts/sources.md`, RFC-001 §3: the map asserts only sourced
+/// facts).
+///
+/// An edge asserts a relationship; `sources` is the evidence it stands on.
+/// Every edge carries a non-empty `sources` array; each entry is validated
+/// deterministically. Unknown optional fields are ignored. Nothing here
+/// invents a claim reference or date — invalid stays invalid.
+pub mod source {
+    use serde::{Deserialize, Serialize};
+    use std::fmt;
+
+    /// One evidence pointer for an edge: the report holding the claim, the
+    /// atomic claim pointer inside it, and the ISO-8601 calendar date the
+    /// underlying observation was made or retrieved.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct SourceRef {
+        pub report_path: String,
+        pub claim_ref: String,
+        pub retrieved_at: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub via: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub quote: Option<String>,
+    }
+
+    impl SourceRef {
+        pub fn new(
+            report_path: impl Into<String>,
+            claim_ref: impl Into<String>,
+            retrieved_at: impl Into<String>,
+        ) -> Self {
+            SourceRef {
+                report_path: report_path.into(),
+                claim_ref: claim_ref.into(),
+                retrieved_at: retrieved_at.into(),
+                via: None,
+                quote: None,
+            }
+        }
+
+        /// Contract rules 2–4 (shape only, no ingest-date comparison):
+        /// required fields present and non-empty; `retrieved_at` a real
+        /// `YYYY-MM-DD` calendar date; `report_path` with no empty segments
+        /// and no `..` escape above the report root.
+        pub fn is_wellformed(&self) -> bool {
+            if self.report_path.is_empty() || self.claim_ref.is_empty() {
+                return false;
+            }
+            if parse_date(&self.retrieved_at).is_none() {
+                return false;
+            }
+            !self
+                .report_path
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "..")
+        }
+
+        /// Full validation against an ingest date (`YYYY-MM-DD`): wellformed
+        /// and `retrieved_at` not after the ingest date.
+        pub fn validate(&self, ingest_date: &str) -> Result<(), SourceError> {
+            if !self.is_wellformed() {
+                return Err(SourceError::Malformed);
+            }
+            let (got, want) = match (parse_date(&self.retrieved_at), parse_date(ingest_date)) {
+                (Some(g), Some(w)) => (g, w),
+                _ => return Err(SourceError::BadDate),
+            };
+            if got > want {
+                return Err(SourceError::FutureDate);
+            }
+            Ok(())
+        }
+
+        #[cfg(test)]
+        pub fn fixture() -> Self {
+            SourceRef::new("fixtures/edge.md", "fixtures#E-001", "2026-10-10")
+        }
+    }
+
+    /// Deterministic parse of `YYYY-MM-DD`. Returns `None` on any deviation:
+    /// wrong shape, non-digits, impossible month/day.
+    pub fn parse_date(s: &str) -> Option<(i32, u32, u32)> {
+        let b = s.as_bytes();
+        if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+            return None;
+        }
+        let digits = |i: usize, n: usize| -> Option<u32> {
+            let mut v: u32 = 0;
+            for &c in &b[i..i + n] {
+                if !c.is_ascii_digit() {
+                    return None;
+                }
+                v = v * 10 + (c - b'0') as u32;
+            }
+            Some(v)
+        };
+        let y = digits(0, 4)? as i32;
+        let m = digits(5, 2)?;
+        let d = digits(8, 2)?;
+        if !(1..=12).contains(&m) {
+            return None;
+        }
+        let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+        let dim = match m {
+            2 if leap => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            _ => 31,
+        };
+        if d == 0 || d > dim {
+            return None;
+        }
+        Some((y, m, d))
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SourceError {
+        /// A required field is missing/empty, the date is not a real
+        /// calendar date, or `report_path` escapes the report root.
+        Malformed,
+        /// `retrieved_at` or the ingest date itself is not parseable.
+        BadDate,
+        /// `retrieved_at` is after the ingest date.
+        FutureDate,
+    }
+
+    impl fmt::Display for SourceError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            let s = match self {
+                SourceError::Malformed => "malformed source reference",
+                SourceError::BadDate => "unparseable date",
+                SourceError::FutureDate => "retrieved_at after ingest date",
+            };
+            write!(f, "{s}")
+        }
+    }
+
+    impl std::error::Error for SourceError {}
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn good() -> SourceRef {
+            SourceRef::new("osint/05-osint.md", "MASTER-FINDINGS.jsonl#F-003", "2026-10-09")
+        }
+
+        #[test]
+        fn valid_source_is_wellformed_and_validates() {
+            let s = good();
+            assert!(s.is_wellformed());
+            assert!(s.validate("2026-10-10").is_ok());
+            // retrieved_at equal to the ingest date is allowed.
+            assert!(s.validate("2026-10-09").is_ok());
+        }
+
+        #[test]
+        fn empty_required_fields_are_not_wellformed() {
+            let mut s = good();
+            s.claim_ref.clear();
+            assert!(!s.is_wellformed());
+            let mut s = good();
+            s.report_path.clear();
+            assert!(!s.is_wellformed());
+        }
+
+        #[test]
+        fn impossible_dates_are_not_wellformed() {
+            for bad in [
+                "2026-13-01",
+                "2026-00-10",
+                "2026-02-30",
+                "2023-02-29",
+                "2026-04-31",
+                "2026-1-5",
+                "26-10-09",
+                "2026/10/09",
+                "not-a-date",
+                "",
+            ] {
+                let mut s = good();
+                s.retrieved_at = bad.into();
+                assert!(!s.is_wellformed(), "accepted {bad}");
+            }
+        }
+
+        #[test]
+        fn leap_day_is_a_real_date() {
+            let mut s = good();
+            s.retrieved_at = "2024-02-29".into();
+            assert!(s.is_wellformed());
+        }
+
+        #[test]
+        fn report_path_cannot_escape_the_root() {
+            for bad in ["../secret.md", "a/../../b.md", "a//b.md", "/a/b.md", "a/"] {
+                let mut s = good();
+                s.report_path = bad.into();
+                assert!(!s.is_wellformed(), "accepted {bad}");
+            }
+        }
+
+        #[test]
+        fn future_retrieved_at_fails_validation() {
+            let s = good();
+            assert_eq!(s.validate("2026-10-08"), Err(SourceError::FutureDate));
+        }
+
+        #[test]
+        fn optional_fields_parse_when_present() {
+            let json = r#"{"report_path":"osint/05-osint.md","claim_ref":"F-003","retrieved_at":"2026-10-09","via":"spider→09-spider.md","quote":"verbatim"}"#;
+            let s: SourceRef = serde_json::from_str(json).unwrap();
+            assert_eq!(s.via.as_deref(), Some("spider→09-spider.md"));
+            assert_eq!(s.quote.as_deref(), Some("verbatim"));
+        }
+
+        #[test]
+        fn edge_missing_sources_field_fails_to_parse() {
+            let json = r#"{"from":"person:a","to":"company:c","rel":"owns"}"#;
+            let r: Result<crate::model::Edge, _> = serde_json::from_str(json);
+            assert!(r.is_err());
+        }
+
+        #[test]
+        fn edge_with_sources_field_parses() {
+            let json = r#"{"from":"person:a","to":"company:c","rel":"owns","sources":[{"report_path":"osint/05-osint.md","claim_ref":"F-003","retrieved_at":"2026-10-09"}]}"#;
+            let e: crate::model::Edge = serde_json::from_str(json).unwrap();
+            assert_eq!(e.sources.len(), 1);
+            assert!(e.sources[0].is_wellformed());
+        }
+    }
+}
+
+/// Why an edge could not be constructed. Work order B-02, contract
+/// `docs/contracts/ids.md` §A-11: the constructor derives the ID from the
+/// (from, rel, to) triple and rejects unknown relationships — never hashes
+/// them, never accepts a caller-supplied ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EdgeError {
+    /// `rel` is not a member of the closed vocabulary
+    /// (`docs/contracts/relationships.md`, 26 values, exact match).
+    UnknownRelationship(String),
+    /// An endpoint did not canonicalize to a valid `<kind>:<slug>` node ID.
+    InvalidNodeId {
+        field: &'static str,
+        source: NodeIdError,
+    },
+    /// A deserialized payload carried an `id` that is not the ID derived
+    /// from its own (from, rel, to) triple — a forged or stale ID.
+    EdgeIdMismatch { supplied: String, derived: String },
+}
+
+impl fmt::Display for EdgeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EdgeError::UnknownRelationship(rel) => {
+                write!(f, "unknown relationship '{rel}'")
+            }
+            EdgeError::InvalidNodeId { field, source } => {
+                write!(f, "invalid node id in '{field}': {source}")
+            }
+            EdgeError::EdgeIdMismatch { supplied, derived } => write!(
+                f,
+                "supplied edge id '{supplied}' does not match derived id '{derived}'"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EdgeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            EdgeError::InvalidNodeId { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+/// Derive the stable edge ID for a canonical (from, rel, to) triple:
+/// `edge:` + lowercase hex of SHA-256(`from` + NUL + `rel` + NUL + `to`).
+/// Deterministic across machines and languages. NUL separators are
+/// unambiguous: node IDs and rel tokens can never contain NUL.
+pub fn derive_edge_id(from: &str, rel: &str, to: &str) -> String {
+    let mut preimage = Vec::with_capacity(from.len() + rel.len() + to.len() + 2);
+    preimage.extend_from_slice(from.as_bytes());
+    preimage.push(0x00);
+    preimage.extend_from_slice(rel.as_bytes());
+    preimage.push(0x00);
+    preimage.extend_from_slice(to.as_bytes());
+    let digest = Sha256::digest(&preimage);
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("edge:{hex}")
+}
+
+/// Byte-level check for the canonical edge-ID form: `edge:` + exactly 64
+/// lowercase hex chars. This is the weak check, for when the triple is not
+/// available; re-derivation from the triple is the stronger check.
+pub fn is_valid_edge_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    b.len() == 69
+        && b.starts_with(b"edge:")
+        && b[5..].iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct Edge {
+    /// Stable digest ID, derived by the constructor — never caller-supplied.
+    pub id: String,
     pub from: String,
     pub to: String,
     pub rel: String,
+    /// Per-edge evidence pointers (RFC-001 §3, `docs/contracts/sources.md`).
+    /// Required: a missing `sources` field fails to parse. A present-but-empty
+    /// array is rejected at ingest — never silently dropped.
+    pub sources: Vec<source::SourceRef>,
     #[serde(default)]
     pub attrs: HashMap<String, serde_json::Value>,
 }
 
+/// Raw JSONL shape for an edge. `id`, when present, is verified against the
+/// derived ID — never trusted. Unknown fields are ignored, as before.
+#[derive(Deserialize)]
+struct EdgeFields {
+    from: String,
+    to: String,
+    rel: String,
+    sources: Vec<source::SourceRef>,
+    #[serde(default)]
+    attrs: HashMap<String, serde_json::Value>,
+    #[serde(default)]
+    id: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for Edge {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let f = EdgeFields::deserialize(deserializer)?;
+        let mut edge = Edge::new(&f.from, &f.rel, &f.to).map_err(serde::de::Error::custom)?;
+        if let Some(supplied) = f.id {
+            if supplied != edge.id {
+                return Err(serde::de::Error::custom(EdgeError::EdgeIdMismatch {
+                    supplied,
+                    derived: edge.id.clone(),
+                }));
+            }
+        }
+        edge.sources = f.sources;
+        edge.attrs = f.attrs;
+        Ok(edge)
+    }
+}
+
 impl Edge {
+    /// Construct an edge from its claim triple. Canonicalizes both endpoint
+    /// IDs (A-10), rejects unknown relationships (closed 26-value
+    /// vocabulary, exact match — no trimming, no case folding), and derives
+    /// the stable `edge:<sha256-hex>` ID. There is no code path that accepts
+    /// a pre-built edge ID: the constructor derives, always.
+    pub fn new(from: &str, rel: &str, to: &str) -> Result<Self, EdgeError> {
+        if !is_relation(rel) {
+            return Err(EdgeError::UnknownRelationship(rel.to_string()));
+        }
+        let from_c = canonicalize_node_id(from).map_err(|e| EdgeError::InvalidNodeId {
+            field: "from",
+            source: e,
+        })?;
+        let to_c = canonicalize_node_id(to).map_err(|e| EdgeError::InvalidNodeId {
+            field: "to",
+            source: e,
+        })?;
+        let id = derive_edge_id(&from_c, rel, &to_c);
+        Ok(Edge {
+            id,
+            from: from_c,
+            to: to_c,
+            rel: rel.to_string(),
+            sources: Vec::new(),
+            attrs: HashMap::new(),
+        })
+    }
+
+    /// Attach source attributions (B-03). Attribution multiplicity lives
+    /// here, not in identity: a second source for the same triple appends
+    /// sources, it never mints a new edge.
+    pub fn with_sources(mut self, sources: Vec<source::SourceRef>) -> Self {
+        self.sources = sources;
+        self
+    }
+
+    /// Attach free-form attributes.
+    pub fn with_attrs(mut self, attrs: HashMap<String, serde_json::Value>) -> Self {
+        self.attrs = attrs;
+        self
+    }
+
+    /// Re-derive the ID from this edge's own triple. The strong check:
+    /// equals `self.id` iff the edge is untampered.
+    pub fn rederived_id(&self) -> String {
+        derive_edge_id(&self.from, &self.rel, &self.to)
+    }
+
     /// Confidence of this edge; missing or unparseable degrades to
     /// `Unverified` — never to a stronger claim.
     pub fn confidence(&self) -> Confidence {
@@ -588,12 +983,9 @@ mod tests {
 
     #[test]
     fn missing_confidence_degrades_to_unverified() {
-        let e = Edge {
-            from: "a".into(),
-            to: "b".into(),
-            rel: "owns".into(),
-            attrs: HashMap::new(),
-        };
+        let e = Edge::new("person:a", "owns", "company:c")
+            .unwrap()
+            .with_sources(vec![source::SourceRef::fixture()]);
         assert_eq!(e.confidence(), Confidence::Unverified);
     }
 
@@ -771,5 +1163,225 @@ mod node_tests {
         let good = r#"{"id":"person:a","type":"person","label":"A","layer":"human"}"#;
         let n: Node = serde_json::from_str(good).unwrap();
         assert_eq!(n.layer, Layer::Human);
+    }
+}
+
+/// B-02 acceptance tests: A-11 edge-ID derivation + construction-time
+/// vocabulary rejection, plus malformed.jsonl deserialization handling.
+#[cfg(test)]
+mod edge_tests {
+    use super::*;
+
+    fn edge_jsonl(from: &str, to: &str, rel: &str) -> String {
+        format!(
+            "{{\"from\":\"{from}\",\"to\":\"{to}\",\"rel\":\"{rel}\",\"sources\":[{{\"report_path\":\"r.md\",\"claim_ref\":\"C-1\",\"retrieved_at\":\"2026-10-09\"}}]}}"
+        )
+    }
+
+    #[test]
+    fn id_derivation_matches_contract_worked_examples() {
+        // docs/contracts/ids.md §A-11, "Worked examples". These digests are
+        // the contract: if they ever change, the contract changed.
+        let cases = [
+            (
+                "person:founder",
+                "owns",
+                "company:embed-ai",
+                "edge:16b92558457d03b4ef1b99841140591fc3b62d6a20cdfda8e4f31c25b1ae29cc",
+            ),
+            (
+                "company:embed-ai",
+                "owns",
+                "product:managestrata",
+                "edge:0504770598ee113abfc83813ded0f4f4b791cd7ef496971cbeba8a73d444873c",
+            ),
+            (
+                "person:founder",
+                "advises",
+                "person:founder",
+                "edge:0707ea9938c5996abc5149e11291dd67bcf2fd36c2b91d1a4d23cf320d3ee500",
+            ),
+        ];
+        for (from, rel, to, want) in cases {
+            assert_eq!(derive_edge_id(from, rel, to), want, "{from} {rel} {to}");
+        }
+        // Examples 1-2 use vocabulary members: the constructor must agree.
+        for (from, rel, to, want) in &cases[0..2] {
+            let e = Edge::new(from, rel, to).unwrap();
+            assert_eq!(e.id, *want);
+            assert!(is_valid_edge_id(&e.id));
+            assert_eq!(e.rederived_id(), e.id);
+        }
+        // NOTE (contract tension, flagged in the lane receipt): example 3
+        // uses `advises`, which appears in the A-11 worked examples but is
+        // NOT in the closed 26-value A-14 vocabulary — so the constructor
+        // rejects it per relationships.md. Derivation itself is
+        // vocabulary-agnostic (pure hash); only construction enforces vocab.
+        assert!(Edge::new("person:founder", "advises", "person:founder").is_err());
+    }
+
+    #[test]
+    fn id_is_deterministic_and_triple_sensitive() {
+        let a = Edge::new("person:a", "owns", "company:c").unwrap();
+        let b = Edge::new("person:a", "owns", "company:c").unwrap();
+        assert_eq!(a.id, b.id);
+        // Distinct relationships between the same nodes are distinct edges.
+        let c = Edge::new("person:a", "threatens", "company:c").unwrap();
+        assert_ne!(a.id, c.id);
+        // Direction is significant.
+        let d = Edge::new("company:c", "owns", "person:a").unwrap();
+        assert_ne!(a.id, d.id);
+        // Self-loops are valid.
+        let s = Edge::new("org:acme", "owns", "org:acme").unwrap();
+        assert!(is_valid_edge_id(&s.id));
+    }
+
+    #[test]
+    fn constructor_rejects_unknown_relationships() {
+        // Exact match only: no trimming, no case folding (relationships.md).
+        for bad in ["owns_x", "Owns", "OWNS", " owns", "owns ", ""] {
+            let err = Edge::new("person:a", bad, "company:c").unwrap_err();
+            assert_eq!(err, EdgeError::UnknownRelationship(bad.to_string()), "rel {bad:?}");
+        }
+        // All 26 vocabulary members construct.
+        for rel in RELATIONS {
+            assert!(
+                Edge::new("person:a", rel, "company:c").is_ok(),
+                "vocab member rejected: {rel}"
+            );
+        }
+    }
+
+    #[test]
+    fn constructor_canonicalizes_endpoints_before_hashing() {
+        // " Person:Founder " canonicalizes to person:founder, so the ID must
+        // equal the contract's worked example 1.
+        let e = Edge::new(" Person:Founder ", "owns", "company:embed-ai").unwrap();
+        assert_eq!(e.from, "person:founder");
+        assert_eq!(
+            e.id,
+            "edge:16b92558457d03b4ef1b99841140591fc3b62d6a20cdfda8e4f31c25b1ae29cc"
+        );
+    }
+
+    #[test]
+    fn constructor_rejects_bad_node_ids() {
+        let err = Edge::new("person:", "owns", "company:c").unwrap_err();
+        assert!(matches!(err, EdgeError::InvalidNodeId { field: "from", .. }));
+        let err = Edge::new("person:a", "owns", "no-separator").unwrap_err();
+        assert!(matches!(err, EdgeError::InvalidNodeId { field: "to", .. }));
+    }
+
+    #[test]
+    fn edge_id_format_validation() {
+        let good = "edge:16b92558457d03b4ef1b99841140591fc3b62d6a20cdfda8e4f31c25b1ae29cc";
+        assert!(is_valid_edge_id(good));
+        // Contract invalid examples: uppercase hex, truncated digest, composite.
+        assert!(!is_valid_edge_id(
+            "edge:16B92558457D03B4EF1B99841140591FC3B62D6A20CDFDA8E4F31C25B1AE29CC"
+        ));
+        assert!(!is_valid_edge_id("edge:16b92558"));
+        assert!(!is_valid_edge_id("person:founder-owns-company:embed-ai"));
+        assert!(!is_valid_edge_id("edge:"));
+        assert!(!is_valid_edge_id(""));
+    }
+
+    #[test]
+    fn deserialization_derives_id_and_round_trips() {
+        let e: Edge = serde_json::from_str(&edge_jsonl("person:a", "company:c", "owns")).unwrap();
+        assert_eq!(e.id, derive_edge_id("person:a", "owns", "company:c"));
+        assert_eq!(e.from, "person:a");
+        assert_eq!(e.to, "company:c");
+        assert_eq!(e.rel, "owns");
+        assert_eq!(e.sources.len(), 1);
+        // Serialize -> deserialize round-trip keeps the derived ID.
+        let line = serde_json::to_string(&e).unwrap();
+        let e2: Edge = serde_json::from_str(&line).unwrap();
+        assert_eq!(e2.id, e.id);
+    }
+
+    #[test]
+    fn deserialization_rejects_forged_id() {
+        let mut v: serde_json::Value =
+            serde_json::from_str(&edge_jsonl("person:a", "company:c", "owns")).unwrap();
+        v["id"] = serde_json::json!("edge:0000000000000000000000000000000000000000000000000000000000000000");
+        let r: Result<Edge, _> = serde_json::from_value(v);
+        let err = r.unwrap_err().to_string();
+        assert!(err.contains("does not match derived id"), "unexpected: {err}");
+    }
+
+    #[test]
+    fn deserialization_accepts_matching_id() {
+        let derived = derive_edge_id("person:a", "owns", "company:c");
+        let mut v: serde_json::Value =
+            serde_json::from_str(&edge_jsonl("person:a", "company:c", "owns")).unwrap();
+        v["id"] = serde_json::json!(derived);
+        let e: Edge = serde_json::from_value(v).unwrap();
+        assert_eq!(e.id, derived);
+    }
+
+    #[test]
+    fn deserialization_rejects_missing_fields() {
+        // malformed.jsonl CASE 4/10: edge record without 'to'.
+        let missing_to = format!(
+            "{{\"from\":\"org:acme\",\"rel\":\"offers\",\"sources\":[{{\"report_path\":\"r.md\",\"claim_ref\":\"C-1\",\"retrieved_at\":\"2026-10-09\"}}]}}"
+        );
+        let r: Result<Edge, _> = serde_json::from_str(&missing_to);
+        assert!(r.is_err(), "missing 'to' must fail");
+        // Missing 'rel' and missing 'from' also fail.
+        for bad in [
+            "{\"to\":\"company:c\",\"rel\":\"owns\",\"sources\":[]}",
+            "{\"from\":\"person:a\",\"to\":\"company:c\",\"sources\":[]}",
+        ] {
+            assert!(serde_json::from_str::<Edge>(bad).is_err(), "must fail: {bad}");
+        }
+    }
+
+    #[test]
+    fn deserialization_rejects_unknown_relationship() {
+        let r: Result<Edge, _> =
+            serde_json::from_str(&edge_jsonl("person:a", "company:c", "owns_x"));
+        let err = r.unwrap_err().to_string();
+        assert!(err.contains("unknown relationship 'owns_x'"), "unexpected: {err}");
+    }
+
+    #[test]
+    fn malformed_fixture_edge_records_handled() {
+        // tests/fixtures/malformed.jsonl (A-19): '#' lines are annotations.
+        // Edge-type-level verdicts: structurally malformed records fail
+        // deserialization; records that are only wrong at the ingest layer
+        // (dangling refs, confidence vocabulary) still parse as edges.
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/malformed.jsonl"
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut edge_records = 0;
+        let mut edge_failures = 0;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let v: serde_json::Value = match serde_json::from_str(line) {
+                Ok(v) => v,
+                Err(_) => continue, // CASE 5/10 bad-json: not valid JSON at all
+            };
+            if v.get("from").is_none() {
+                continue; // node record, not an edge
+            }
+            edge_records += 1;
+            if serde_json::from_value::<Edge>(v).is_err() {
+                edge_failures += 1;
+            }
+        }
+        // Only the structurally malformed record fails at the edge type:
+        //   CASE 2 (bad confidence): parses as an edge — the confidence
+        //     vocabulary complaint is ingest-level (E_VOCAB, F-13).
+        //   CASE 4 (missing 'to'): missing required field, fails (E_SCHEMA).
+        //   CASE 7 (dangling ref): parses as an edge — the dangling endpoint
+        //     is ingest-level (E_REF, F-13).
+        assert_eq!(edge_records, 3, "fixture edge record count changed?");
+        assert_eq!(edge_failures, 1, "only the missing-'to' record fails at the edge type");
     }
 }

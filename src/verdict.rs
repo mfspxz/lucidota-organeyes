@@ -257,12 +257,8 @@ mod tests {
             "confidence".to_string(),
             serde_json::Value::String(conf.to_string()),
         );
-        Edge {
-            from: from.to_string(),
-            to: to.to_string(),
-            rel: "owns".to_string(),
-            attrs,
-        }
+        // B-02: Edge IDs are derived by the constructor from the triple.
+        Edge::new(from, "owns", to).unwrap().with_attrs(attrs)
     }
 
     fn chain_store() -> GraphStore {
@@ -290,15 +286,15 @@ mod tests {
 
     #[test]
     fn all_sourced_edges_give_sourced() {
-        let e = edge_with_conf("a", "b", "confirmed");
+        let e = edge_with_conf("person:a", "person:b", "confirmed");
         let (v, _) = verdict_for_edges("betweenness", &[&e]);
         assert_eq!(v, ClaimVerdict::Sourced);
     }
 
     #[test]
     fn mixed_edges_give_inferred() {
-        let a = edge_with_conf("a", "b", "confirmed");
-        let b = edge_with_conf("b", "c", "speculative");
+        let a = edge_with_conf("person:a", "person:b", "confirmed");
+        let b = edge_with_conf("person:b", "person:c", "speculative");
         let (v, r) = verdict_for_edges("betweenness", &[&a, &b]);
         assert_eq!(v, ClaimVerdict::Inferred);
         assert!(r.contains("1/2"));
@@ -306,8 +302,8 @@ mod tests {
 
     #[test]
     fn no_sourced_edges_give_unknown() {
-        let a = edge_with_conf("a", "b", "unverified");
-        let b = edge_with_conf("b", "c", "speculative");
+        let a = edge_with_conf("person:a", "person:b", "unverified");
+        let b = edge_with_conf("person:b", "person:c", "speculative");
         let (v, _) = verdict_for_edges("cut_vertices", &[&a, &b]);
         assert_eq!(v, ClaimVerdict::Unknown);
     }

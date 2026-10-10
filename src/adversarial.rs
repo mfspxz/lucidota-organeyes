@@ -49,12 +49,8 @@ mod tests {
             "source".to_string(),
             serde_json::Value::String(source.to_string()),
         );
-        Edge {
-            from: from.to_string(),
-            to: to.to_string(),
-            rel: rel.to_string(),
-            attrs,
-        }
+        // B-02: Edge IDs are derived by the constructor from the triple.
+        Edge::new(from, rel, to).unwrap().with_attrs(attrs)
     }
 
     // 1. Empty org. Misleading reading: "no frictions found" as a claim of
