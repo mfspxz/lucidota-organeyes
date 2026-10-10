@@ -103,7 +103,7 @@ pub fn layer_cut_vertices(store: &GraphStore, layer: Layer) -> Vec<String> {
     ids.sort();
     for id in ids {
         let mut nbrs: Vec<String> = full
-            .get(*id)
+            .get(id.as_str())
             .map(|v| {
                 v.iter()
                     .filter(|n| in_layer.contains(*n))

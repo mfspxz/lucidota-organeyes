@@ -460,7 +460,8 @@ fn main() -> Result<()> {
                 Some(nodes) => {
                     println!("pressure path ({} hops):", nodes.len() - 1);
                     for w in nodes.windows(2) {
-                        let rel = dbv.store.out_edges(&w[0]).iter().find(|e| e.to == w[1]);
+                        let out = dbv.store.out_edges(&w[0]);
+                        let rel = out.iter().find(|e| e.to == w[1]);
                         match rel {
                             Some(e) => println!(
                                 "  {} -[{}]-> {}",
