@@ -648,12 +648,30 @@ fn main() -> Result<()> {
             for (name, d) in &runs {
                 println!("{name} digest: {d}");
             }
-            // 4. optional receipt check (shared with the H-15 tamper suite)
+            // 4. optional receipt check
             if let Some(rp) = receipt {
                 let text = fs::read_to_string(&rp)
                     .with_context(|| format!("reading receipt {}", rp.display()))?;
                 let r: serde_json::Value = serde_json::from_str(&text)?;
-                digest::verify_board_receipt(&gd, &runs, &r)?;
+                let rgd = r
+                    .get("input_graph_digest")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if rgd != gd {
+                    anyhow::bail!(
+                        "receipt input_graph_digest mismatch: receipt {rgd} vs recomputed {gd}"
+                    );
+                }
+                for (name, d) in &runs {
+                    let rd = r
+                        .get("analytic_digests")
+                        .and_then(|o| o.get(name))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if rd != d.as_str() {
+                        anyhow::bail!("receipt analytic digest mismatch for '{name}'");
+                    }
+                }
                 println!("receipt {} matches recomputation", rp.display());
             }
             println!("VERIFY OK (code version {})", digest::CODE_VERSION);
