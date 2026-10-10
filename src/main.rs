@@ -93,7 +93,9 @@ enum Cmd {
         #[arg(long)]
         hypothesis: Option<String>,
     },
-    /// Append to (or verify / list) the hash-chained finding log.
+    /// Append to (or verify / list / export) the hash-chained finding log.
+    /// Kinds: finding | fix-verification | reversal. Reversals name the
+    /// seq they supersede plus old claim, evidence, new claim.
     Log {
         #[arg(long)]
         db: PathBuf,
@@ -101,6 +103,22 @@ enum Cmd {
         add: Option<String>,
         #[arg(long, default_value = "operator")]
         actor: String,
+        #[arg(long, default_value = "finding")]
+        kind: String,
+        #[arg(long)]
+        supersedes: Option<u64>,
+        #[arg(long)]
+        old_claim: Option<String>,
+        #[arg(long)]
+        evidence: Option<String>,
+        #[arg(long)]
+        new_claim: Option<String>,
+        #[arg(long)]
+        claim: Option<String>,
+        #[arg(long)]
+        proof: Option<String>,
+        #[arg(long, default_value = "instance-only")]
+        class_scope: String,
         #[arg(long, default_value_t = false)]
         list: bool,
         #[arg(long, default_value_t = false)]
@@ -395,15 +413,46 @@ fn main() -> Result<()> {
             db,
             add,
             actor,
+            kind,
+            supersedes,
+            old_claim,
+            evidence,
+            new_claim,
+            claim,
+            proof,
+            class_scope,
             list,
             verify,
         } => {
             let mut dbv = load_db(&db)?;
             let did_add = add.is_some();
             if let Some(text) = add {
-                let seq = dbv.log.append(&actor, &text)?;
+                let k = match kind.as_str() {
+                    "finding" => finding_log::LogKind::Finding,
+                    "fix-verification" => finding_log::LogKind::FixVerification {
+                        claim: claim.clone().unwrap_or_else(|| text.clone()),
+                        proof: proof.clone().unwrap_or_default(),
+                        class_scope: class_scope.clone(),
+                    },
+                    "reversal" => finding_log::LogKind::Reversal {
+                        supersedes_seq: supersedes.with_context(|| {
+                            "reversal requires --supersedes <seq>"
+                        })?,
+                        old_claim: old_claim
+                            .clone()
+                            .with_context(|| "reversal requires --old-claim")?,
+                        evidence: evidence
+                            .clone()
+                            .with_context(|| "reversal requires --evidence")?,
+                        new_claim: new_claim
+                            .clone()
+                            .with_context(|| "reversal requires --new-claim")?,
+                    },
+                    other => anyhow::bail!("unknown log kind '{other}'"),
+                };
+                let seq = dbv.log.append_kind(&actor, &text, k)?;
                 save_db(&db, &dbv)?;
-                println!("logged seq {seq}");
+                println!("logged seq {seq} (kind {kind})");
             }
             if verify {
                 dbv.log.verify()?;
@@ -411,11 +460,21 @@ fn main() -> Result<()> {
             }
             if list {
                 for e in &dbv.log.entries {
+                    let kind = match &e.kind {
+                        finding_log::LogKind::Finding => "finding".to_string(),
+                        finding_log::LogKind::FixVerification { class_scope, .. } => {
+                            format!("fix-verification[{class_scope}]")
+                        }
+                        finding_log::LogKind::Reversal { supersedes_seq, .. } => {
+                            format!("reversal->#{supersedes_seq}")
+                        }
+                    };
                     println!(
-                        "#{} {} [{}] {} (hash {})",
+                        "#{} {} [{}] <{}> {} (hash {})",
                         e.seq,
                         e.ts_utc,
                         e.actor,
+                        kind,
                         e.text,
                         &e.hash[..12]
                     );
