@@ -79,19 +79,24 @@ groq.py chat "prompt" [--model ID] [--system TEXT] [--max-tokens N]
 5. Observed behavior (not spec-sheet claims) is appended to
    `~/workspace/model-behavior/LEDGER.md` and consulted for routing.
 
-## Credential inspection (work order G-02, 2026-10-10)
+## Credential inspection (work order G-02; re-verified 2026-10-10, wave organeyes-w3, lane organeyes-g-02-groq-credentials-inspect)
 
 Present/absent only. No credential value appears in any file, log, or output.
+Inspection method: name-only checks (`compgen -e`, filename globs, authd
+surrogate boolean); no value was printed, logged, or written anywhere.
 
 - Connector `custom.groq`: **present** (user-connected, already stored).
+  `dynamic_credential_entry("custom.groq")` returned a valid `hsurr:` surrogate.
 - Surrogate helper `/opt/hatch/skills/skill-creator/bin/dynamic_credentials.py`:
   **present**.
+- Key file on disk (`~/workspace/keys/GROQ*`): **absent by design** — nothing
+  in the skill collects, writes, or reads a key file; the skill refuses to
+  ask for one.
+- `GROQ*` environment variables: **absent**.
 - Functional proof: `groq.py models` exits 0 and returns the live 12-model
   catalog (same list as above) — the request carried the credential through
   the authd surrogate exchange to `api.groq.com` and was accepted. No raw key
   was visible, printed, logged, or persisted at any point.
-- Raw-key file on disk: **absent by design** — nothing in the skill collects,
-  writes, or reads a key file; the skill refuses to ask for one.
 - Secret freeze stands: no rotation performed, none authorized.
 
 Lane policy check: this inspection was pure deterministic execution (shell +
