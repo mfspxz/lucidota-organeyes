@@ -230,7 +230,7 @@ pub fn render_board(store: &GraphStore, title: &str) -> String {
          <h1>🎲 {}</h1>\n\
          <p class=\"sub\">{} nodes · {} edges · neutral map: sourced facts with confidence levels. \
          Hover any piece or route for detail. Dashed routes are below confirmed confidence.</p>\n\
-         <svg viewBox=\"0 0 {width:.0} {height:.0}\" xmlns=\"http://www.w3.org/2000/svg\">\n{svg}</svg>\n\
+         <svg viewBox=\"0 0 {width:.0} {height:.0}\">\n{svg}</svg>\n\
          </div>\n</body>\n</html>",
         esc(title),
         esc(title),

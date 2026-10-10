@@ -17,7 +17,7 @@ REPO: ~/workspace/full-send/brief-lint.sh
 
 ## Prerequisites
 
-A-01.
+None — first order.
 
 ## Done-state (with evidence)
 

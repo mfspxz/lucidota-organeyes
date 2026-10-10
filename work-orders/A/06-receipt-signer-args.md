@@ -17,7 +17,7 @@ REPO: ~/workspace/bin/sign-receipt.sh
 
 ## Prerequisites
 
-A-01.
+None — first order.
 
 ## Done-state (with evidence)
 

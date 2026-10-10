@@ -17,7 +17,7 @@ REPO: ~/workspace/bin/verify-receipt.sh
 
 ## Prerequisites
 
-A-06.
+None — first order.
 
 ## Done-state (with evidence)
 

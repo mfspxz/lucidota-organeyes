@@ -17,7 +17,7 @@ REPO: ~/ledger/ledger.py
 
 ## Prerequisites
 
-A-01.
+None — first order.
 
 ## Done-state (with evidence)
 
