@@ -78,3 +78,22 @@ groq.py chat "prompt" [--model ID] [--system TEXT] [--max-tokens N]
    code paths; they do not write the store.
 5. Observed behavior (not spec-sheet claims) is appended to
    `~/workspace/model-behavior/LEDGER.md` and consulted for routing.
+
+## Credential inspection (work order G-02, 2026-10-10)
+
+Present/absent only. No credential value appears in any file, log, or output.
+
+- Connector `custom.groq`: **present** (user-connected, already stored).
+- Surrogate helper `/opt/hatch/skills/skill-creator/bin/dynamic_credentials.py`:
+  **present**.
+- Functional proof: `groq.py models` exits 0 and returns the live 12-model
+  catalog (same list as above) — the request carried the credential through
+  the authd surrogate exchange to `api.groq.com` and was accepted. No raw key
+  was visible, printed, logged, or persisted at any point.
+- Raw-key file on disk: **absent by design** — nothing in the skill collects,
+  writes, or reads a key file; the skill refuses to ask for one.
+- Secret freeze stands: no rotation performed, none authorized.
+
+Lane policy check: this inspection was pure deterministic execution (shell +
+doc edit). No model call was needed, so the 100%-Groq policy is satisfied
+vacuously; no DeepSeek/Gemini/NVIDIA was touched.
