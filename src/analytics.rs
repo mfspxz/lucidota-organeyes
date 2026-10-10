@@ -5,9 +5,45 @@
 //! paths (pressure paths). Pure graph algorithms over the store: no
 //! heuristics, no embeddings, no AI. The map is the board; the operator plays.
 
+use crate::digest::{analytic_digest, graph_digest, CODE_VERSION};
 use crate::model::Layer;
 use crate::store::GraphStore;
 use std::collections::{HashMap, HashSet, VecDeque};
+
+/// Content-addressed analytic runs: (algorithm name, output digest).
+///
+/// Canonical outputs are deterministic strings over the canonical graph,
+/// so re-running reproduces these digests exactly — this is what `verify`
+/// recomputes and what board receipts carry. One canonical computation,
+/// two consumers (never two implementations).
+pub fn digested_runs(store: &GraphStore) -> Vec<(String, String)> {
+    let gd = graph_digest(store);
+    let mut runs: Vec<(String, String)> = vec![];
+    let b = betweenness(store);
+    let b_canon: String = b
+        .iter()
+        .map(|(id, s)| format!("{id}={s:.6}"))
+        .collect::<Vec<_>>()
+        .join(";");
+    runs.push((
+        "betweenness".to_string(),
+        analytic_digest("betweenness", &gd, CODE_VERSION, &b_canon),
+    ));
+    let cuts = cut_vertices(store);
+    runs.push((
+        "cut_vertices".to_string(),
+        analytic_digest("cut_vertices", &gd, CODE_VERSION, &cuts.join(";")),
+    ));
+    for layer in Layer::all() {
+        let spof = layer_cut_vertices(store, layer);
+        let name = format!("layer_cut_vertices:{layer}");
+        runs.push((
+            name.clone(),
+            analytic_digest(&name, &gd, CODE_VERSION, &spof.join(";")),
+        ));
+    }
+    runs
+}
 
 /// Betweenness centrality (Brandes' algorithm, directed, unweighted).
 ///

@@ -282,9 +282,37 @@ pub fn render_board(
     )
 }
 
+/// Fixed-shape receipt envelope for a board render. Same boring shape
+/// every time: input-graph digest, analytic digests, verdicts, timestamp,
+/// actor. (Audit R-5: unsigned receipts get the envelope treatment; no
+/// signature is claimed, so none can be misread.)
+pub fn board_receipt(
+    title: &str,
+    actor: &str,
+    store: &GraphStore,
+    verdicts: &[AnalyticVerdict],
+    runs: &[(String, String)],
+) -> serde_json::Value {
+    let mut digests = serde_json::Map::new();
+    for (alg, d) in runs {
+        digests.insert(alg.clone(), serde_json::Value::String(d.clone()));
+    }
+    serde_json::json!({
+        "envelope": "organeyes-board-receipt/1",
+        "title": title,
+        "actor": actor,
+        "timestamp": crate::digest::utc_now_iso().unwrap_or_default(),
+        "code_version": crate::digest::CODE_VERSION,
+        "input_graph_digest": crate::digest::graph_digest(store),
+        "analytic_digests": digests,
+        "verdicts": verdicts,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analytics::digested_runs;
     use crate::store::GraphStore;
     use std::io::Write;
 
@@ -326,5 +354,40 @@ mod tests {
     fn rel_colors_are_deterministic() {
         assert_eq!(rel_color("owns"), rel_color("owns"));
         assert!(!rel_color("owns").is_empty());
+    }
+
+    #[test]
+    fn board_receipt_envelope_shape() {
+        let dir = std::env::temp_dir().join("organeyes-board-2");
+        let _ = std::fs::create_dir_all(&dir);
+        let np = dir.join("n.jsonl");
+        let ep = dir.join("e.jsonl");
+        let mut f = std::fs::File::create(&np).unwrap();
+        writeln!(f, "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}").unwrap();
+        writeln!(f, "{{\"id\":\"person:b\",\"type\":\"person\",\"label\":\"B\"}}").unwrap();
+        let mut f = std::fs::File::create(&ep).unwrap();
+        writeln!(
+            f,
+            "{{\"from\":\"person:a\",\"to\":\"person:b\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
+        )
+        .unwrap();
+        let s = GraphStore::ingest(&np, &ep).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let verdicts = crate::verdict::leverage_verdicts(&s, 5);
+        let runs = digested_runs(&s);
+        let r = board_receipt("T", "tester", &s, &verdicts, &runs);
+        assert_eq!(r["envelope"], "organeyes-board-receipt/1");
+        assert_eq!(r["actor"], "tester");
+        assert_eq!(r["code_version"], crate::digest::CODE_VERSION);
+        assert_eq!(
+            r["input_graph_digest"].as_str().unwrap(),
+            crate::digest::graph_digest(&s)
+        );
+        // every digested run is named in the envelope
+        for (name, d) in &runs {
+            assert_eq!(r["analytic_digests"][name].as_str().unwrap(), d);
+        }
+        assert!(r["verdicts"].as_array().unwrap().len() == verdicts.len());
+        assert!(r["timestamp"].as_str().unwrap().ends_with('Z'));
     }
 }

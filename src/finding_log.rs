@@ -174,6 +174,41 @@ impl FindingLog {
         }
         Ok(())
     }
+
+    /// in-toto Statement v1 export of the log (audit R-3).
+    ///
+    /// Dual sha256 subjects: the canonical entry list and the chain head.
+    /// UNSIGNED — `signature_scheme: "ed25519"` is declared honestly as
+    /// DECLARED-UNSIGNED via `signed: false` and the honesty note. This
+    /// export adds zero verification power beyond the hash chain it
+    /// re-states; claiming otherwise would be the adoption-sprint cosign
+    /// lie (audit R-8), and we do not do that here.
+    pub fn intoto_export(&self) -> Result<String> {
+        use crate::digest::{sha256_hex, utc_now_iso};
+        let entries_json = serde_json::to_string(&self.entries)?;
+        let head = self
+            .entries
+            .last()
+            .map(|e| e.hash.clone())
+            .unwrap_or_else(|| "GENESIS".to_string());
+        let stmt = serde_json::json!({
+            "_type": "https://in-toto.io/Statement/v1",
+            "signature_scheme": "ed25519",
+            "signed": false,
+            "honesty_note": "DECLARED-UNSIGNED: no signature is attached and none is claimed. This export carries zero verification power beyond the hash chain it re-states.",
+            "subject": [
+                {"name": "finding-log-entries", "digest": {"sha256": sha256_hex(&entries_json)}},
+                {"name": "chain-head", "digest": {"sha256": sha256_hex(&head)}},
+            ],
+            "predicateType": "https://organeyes.dev/finding-log/v1",
+            "predicate": {
+                "entries": self.entries.len(),
+                "head_hash": head,
+                "exported_at": utc_now_iso()?,
+            }
+        });
+        Ok(serde_json::to_string_pretty(&stmt)?)
+    }
 }
 
 #[cfg(test)]
@@ -290,5 +325,32 @@ mod tests {
         let json = r#"{"seq":0,"ts_utc":"2026-10-10T00:00:00Z","actor":"op","text":"old","prev_hash":"GENESIS","hash":"abc"}"#;
         let e: LogEntry = serde_json::from_str(json).unwrap();
         assert!(matches!(e.kind, LogKind::Finding));
+    }
+
+    #[test]
+    fn intoto_export_is_honestly_unsigned() {
+        let mut log = FindingLog::new();
+        log.append("tester", "first finding").unwrap();
+        let text = log.intoto_export().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["_type"], "https://in-toto.io/Statement/v1");
+        assert_eq!(v["signature_scheme"], "ed25519");
+        // the honesty that matters: no signature claimed, none implied
+        assert_eq!(v["signed"], false);
+        assert!(v["honesty_note"]
+            .as_str()
+            .unwrap()
+            .contains("DECLARED-UNSIGNED"));
+        assert!(v["honesty_note"]
+            .as_str()
+            .unwrap()
+            .contains("zero verification power"));
+        let subjects = v["subject"].as_array().unwrap();
+        assert_eq!(subjects.len(), 2);
+        for s in subjects {
+            let d = s["digest"]["sha256"].as_str().unwrap();
+            assert_eq!(d.len(), 64); // dual sha256 subjects
+        }
+        assert_eq!(v["predicate"]["entries"], 1);
     }
 }

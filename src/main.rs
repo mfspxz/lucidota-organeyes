@@ -124,6 +124,12 @@ enum Cmd {
         list: bool,
         #[arg(long, default_value_t = false)]
         verify: bool,
+        /// Emit an in-toto Statement v1 export of the log (DECLARED-UNSIGNED).
+        #[arg(long, default_value_t = false)]
+        intoto: bool,
+        /// Output file for --intoto (default: stdout).
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     /// The four mapping layers: node counts and members per layer.
     Layers {
@@ -153,6 +159,7 @@ enum Cmd {
         to: String,
     },
     /// Render the organization as a self-contained HTML board view.
+    /// Also writes a fixed-shape receipt envelope (<out>.receipt.json).
     Board {
         #[arg(long)]
         db: PathBuf,
@@ -160,6 +167,8 @@ enum Cmd {
         out: PathBuf,
         #[arg(long, default_value = "OrganEyes board")]
         title: String,
+        #[arg(long, default_value = "operator")]
+        actor: String,
     },
     /// Recompute the content-address chain: graph digest, log chain, and
     /// deterministic re-run of the analytics. Optionally check a board
@@ -432,6 +441,8 @@ fn main() -> Result<()> {
             class_scope,
             list,
             verify,
+            intoto,
+            out,
         } => {
             let mut dbv = load_db(&db)?;
             let did_add = add.is_some();
@@ -489,8 +500,19 @@ fn main() -> Result<()> {
                     );
                 }
             }
-            if !did_add && !list && !verify {
-                println!("nothing to do: pass --add, --list, or --verify");
+            if !did_add && !list && !verify && !intoto {
+                println!("nothing to do: pass --add, --list, --verify, or --intoto");
+            }
+            if intoto {
+                let text = dbv.log.intoto_export()?;
+                match &out {
+                    Some(p) => {
+                        fs::write(p, &text)
+                            .with_context(|| format!("writing {}", p.display()))?;
+                        println!("in-toto export written: {}", p.display());
+                    }
+                    None => println!("{text}"),
+                }
             }
         }
 
@@ -557,7 +579,12 @@ fn main() -> Result<()> {
             }
         }
 
-        Cmd::Board { db, out, title } => {
+        Cmd::Board {
+            db,
+            out,
+            title,
+            actor,
+        } => {
             let dbv = load_db(&db)?;
             let store = &dbv.store;
             let mut verdicts = verdict::leverage_verdicts(store, 5);
@@ -566,11 +593,17 @@ fn main() -> Result<()> {
             let html = render_board(store, &title, &verdicts, &gd);
             fs::write(&out, html)
                 .with_context(|| format!("writing board {}", out.display()))?;
+            let runs = analytics::digested_runs(store);
+            let receipt = board::board_receipt(&title, &actor, store, &verdicts, &runs);
+            let receipt_path = format!("{}.receipt.json", out.display());
+            fs::write(&receipt_path, serde_json::to_string_pretty(&receipt)?)
+                .with_context(|| format!("writing receipt {receipt_path}"))?;
             println!(
-                "board written: {} ({} nodes, {} edges)",
+                "board written: {} ({} nodes, {} edges) + receipt {}",
                 out.display(),
                 dbv.store.nodes.len(),
-                dbv.store.edges.len()
+                dbv.store.edges.len(),
+                receipt_path
             );
         }
 
@@ -592,33 +625,14 @@ fn main() -> Result<()> {
             let gd = digest::graph_digest(store);
             println!("graph digest: {gd} ({} nodes, {} edges)", store.nodes.len(), store.edges.len());
             // 3. deterministic re-run of the analytics, digested
-            let b = betweenness(store);
-            let b_canon: String = b
-                .iter()
-                .map(|(id, s)| format!("{id}={s:.6}"))
-                .collect::<Vec<_>>()
-                .join(";");
-            let b_dig = digest::analytic_digest("betweenness", &gd, digest::CODE_VERSION, &b_canon);
-            println!("betweenness digest: {b_dig} ({} nodes scored)", b.len());
-            let cuts = cut_vertices(store);
-            let c_dig = digest::analytic_digest(
-                "cut_vertices",
-                &gd,
-                digest::CODE_VERSION,
-                &cuts.join(";"),
+            let runs = analytics::digested_runs(store);
+            println!(
+                "graph digest: {gd} ({} nodes, {} edges)",
+                store.nodes.len(),
+                store.edges.len()
             );
-            println!("cut_vertices digest: {c_dig} ({} frictions)", cuts.len());
-            let mut layer_digs = vec![];
-            for layer in Layer::all() {
-                let spof = layer_cut_vertices(&dbv.store, layer);
-                let d = digest::analytic_digest(
-                    &format!("layer_cut_vertices:{layer}"),
-                    &gd,
-                    digest::CODE_VERSION,
-                    &spof.join(";"),
-                );
-                println!("layer_cut_vertices:{layer} digest: {d} ({} spof)", spof.len());
-                layer_digs.push(d);
+            for (name, d) in &runs {
+                println!("{name} digest: {d}");
             }
             // 4. optional receipt check
             if let Some(rp) = receipt {
@@ -634,19 +648,15 @@ fn main() -> Result<()> {
                         "receipt input_graph_digest mismatch: receipt {rgd} vs recomputed {gd}"
                     );
                 }
-                let rb = r
-                    .pointer("/analytic_digests/betweenness")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if rb != b_dig {
-                    anyhow::bail!("receipt betweenness digest mismatch");
-                }
-                let rc = r
-                    .pointer("/analytic_digests/cut_vertices")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if rc != c_dig {
-                    anyhow::bail!("receipt cut_vertices digest mismatch");
+                for (name, d) in &runs {
+                    let rd = r
+                        .get("analytic_digests")
+                        .and_then(|o| o.get(name))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if rd != d.as_str() {
+                        anyhow::bail!("receipt analytic digest mismatch for '{name}'");
+                    }
                 }
                 println!("receipt {} matches recomputation", rp.display());
             }
