@@ -57,14 +57,22 @@ impl Judge for NullJudge {
             + evidence.matches("amplifies").count();
         let questions = evidence.matches("questions").count();
         let total = supports + questions;
+        let prompt = format!("HYPOTHESIS: {hypothesis}\nEVIDENCE:\n{evidence}");
         if total == 0 {
-            return Ok(HypothesisScore {
+            let s = HypothesisScore {
                 score: -1.0,
                 verdict: "cannot score: no supporting or questioning links in evidence"
                     .to_string(),
                 basis: "evidence block contained no scored relations".to_string(),
                 judge: self.name().to_string(),
-            });
+            };
+            crate::behavior::log_judge_call(
+                self.name(),
+                &prompt,
+                &s.verdict,
+                "null judge: no model invoked; deterministic support-ratio scoring",
+            )?;
+            return Ok(s);
         }
         let score = supports as f64 / total as f64;
         let verdict = if score >= 0.8 {
@@ -75,20 +83,34 @@ impl Judge for NullJudge {
             "weak"
         }
         .to_string();
-        Ok(HypothesisScore {
+        let s = HypothesisScore {
             score,
             verdict,
             basis: format!(
                 "hypothesis: {hypothesis} | deterministic support ratio {supports}/{total}"
             ),
             judge: self.name().to_string(),
-        })
+        };
+        crate::behavior::log_judge_call(
+            self.name(),
+            &prompt,
+            &format!("SCORE: {}\nVERDICT: {}", s.score, s.verdict),
+            "null judge: no model invoked; deterministic support-ratio scoring",
+        )?;
+        Ok(s)
     }
 
     fn write_brief(&self, subject: &str, facts: &str) -> Result<String> {
-        Ok(format!(
+        let brief = format!(
             "BRIEF (deterministic, no AI prose): {subject}\n\n{facts}\n\n[NullJudge adds no narrative. Use --judge groq|deepseek for a generated brief.]"
-        ))
+        );
+        crate::behavior::log_judge_call(
+            self.name(),
+            &format!("SUBJECT: {subject}\nFACTS:\n{facts}"),
+            &brief,
+            "null judge: no model invoked; deterministic brief assembly",
+        )?;
+        Ok(brief)
     }
 }
 
@@ -156,9 +178,20 @@ impl ProviderJudge {
             .context("spawning provider CLI")?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
+            // The failed call is logged too: provider failures are behavior.
+            let _ = crate::behavior::log_judge_call(
+                self.name(),
+                prompt,
+                "",
+                &format!("provider CLI failed: {}", err.trim()),
+            );
             anyhow::bail!("provider CLI failed: {err}");
         }
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        // Every model call lands in the behavior ledger: model, token
+        // estimates, and behavior notes (clean? CoT leak? empty?).
+        crate::behavior::log_judge_call(self.name(), prompt, &text, "provider judge call")?;
+        Ok(text)
     }
 }
 

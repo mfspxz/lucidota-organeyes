@@ -10,6 +10,7 @@
 //! levels. The map is the board; the operator plays.
 
 mod analytics;
+mod behavior;
 mod board;
 mod digest;
 mod finding_log;
