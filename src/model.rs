@@ -767,3 +767,6 @@ mod node_tests {
         // Canonical parses.
         let good = r#"{"id":"person:a","type":"person","label":"A","layer":"human"}"#;
         let n: Node = serde_json::from_str(good).unwrap();
+        assert_eq!(n.layer, Layer::Human);
+    }
+}
