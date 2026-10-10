@@ -1,0 +1,494 @@
+//! organeyes — deterministic 95/5 org-mapping.
+//!
+//! Four first-class mapping layers (HUMAN, TECHNICAL, JURISDICTIONAL, MARKET),
+//! a deterministic core (graph store, queries, analytics, hash-chained log)
+//! that never touches the network and never consults an LLM, and exactly two
+//! AI judgment points — hypothesis scoring and brief prose — behind the
+//! `Judge` trait, invoked only by `brief --judge`.
+//!
+//! Neutrality doctrine: the core asserts only sourced facts with confidence
+//! levels. The map is the board; the operator plays.
+
+mod analytics;
+mod board;
+mod finding_log;
+mod judge;
+mod model;
+mod query;
+mod store;
+
+use analytics::{betweenness, cut_vertices, layer_cut_vertices, layer_nodes, shortest_path};
+use anyhow::{Context, Result};
+use board::render_board;
+use clap::{Parser, Subcommand};
+use finding_log::FindingLog;
+use judge::judge_from_flag;
+use model::{Confidence, Layer};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
+use store::GraphStore;
+
+#[derive(Parser)]
+#[command(name = "organeyes", about = "Deterministic 95/5 org-mapping")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Validate nodes.jsonl + edges.jsonl and write the database file.
+    Ingest {
+        #[arg(long)]
+        nodes: PathBuf,
+        #[arg(long)]
+        edges: PathBuf,
+        #[arg(long)]
+        db: PathBuf,
+    },
+    /// Reachability / neighborhood from a node.
+    Query {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        from: String,
+        /// Comma-separated relations to traverse (default: all).
+        #[arg(long)]
+        rel: Option<String>,
+        #[arg(long, default_value_t = 2)]
+        depth: usize,
+        /// out | in | both
+        #[arg(long, default_value = "out")]
+        direction: String,
+    },
+    /// Edges below a confidence threshold (default: everything unconfirmed).
+    Gaps {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long, default_value = "confirmed")]
+        below: String,
+    },
+    /// Leverage chains (finding→finding paths) ending at a target node.
+    Chains {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        target: String,
+        #[arg(long, default_value_t = 4)]
+        max_depth: usize,
+    },
+    /// Deterministic brief on a node: facts + findings + gaps + chains.
+    /// Add --judge groq|deepseek for the two AI judgment points.
+    Brief {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        target: String,
+        #[arg(long, default_value = "none")]
+        judge: String,
+        /// Optional hypothesis for the scoring judgment point.
+        #[arg(long)]
+        hypothesis: Option<String>,
+    },
+    /// Append to (or verify / list) the hash-chained finding log.
+    Log {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        add: Option<String>,
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        #[arg(long, default_value_t = false)]
+        list: bool,
+        #[arg(long, default_value_t = false)]
+        verify: bool,
+    },
+    /// The four mapping layers: node counts and members per layer.
+    Layers {
+        #[arg(long)]
+        db: PathBuf,
+    },
+    /// Leverage points: top nodes by betweenness centrality.
+    Leverage {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+    },
+    /// Frictions: cut vertices (removal fragments the graph), overall and
+    /// per layer (single points of failure).
+    Friction {
+        #[arg(long)]
+        db: PathBuf,
+    },
+    /// Pressure path: shortest directed path between two nodes.
+    Path {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+    },
+    /// Render the organization as a self-contained HTML board view.
+    Board {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "OrganEyes board")]
+        title: String,
+    },
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Db {
+    store: GraphStore,
+    log: FindingLog,
+}
+
+fn load_db(path: &PathBuf) -> Result<Db> {
+    let text =
+        fs::read_to_string(path).with_context(|| format!("reading db {}", path.display()))?;
+    let mut db: Db = serde_json::from_str(&text).context("parsing db JSON")?;
+    db.store.rebuild_index();
+    Ok(db)
+}
+
+fn save_db(path: &PathBuf, db: &Db) -> Result<()> {
+    let text = serde_json::to_string_pretty(db)?;
+    fs::write(path, text).with_context(|| format!("writing db {}", path.display()))?;
+    Ok(())
+}
+
+fn label(store: &GraphStore, id: &str) -> String {
+    store
+        .node(id)
+        .map(|n| format!("{} ({})", n.label, id))
+        .unwrap_or_else(|| id.to_string())
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::Ingest { nodes, edges, db } => {
+            let store = GraphStore::ingest(&nodes, &edges)?;
+            let hist = store.confidence_histogram();
+            let dbv = Db {
+                store,
+                log: FindingLog::new(),
+            };
+            save_db(&db, &dbv)?;
+            println!(
+                "ingested {} nodes, {} edges -> {}",
+                dbv.store.nodes.len(),
+                dbv.store.edges.len(),
+                db.display()
+            );
+            let mut keys: Vec<Confidence> = hist.keys().copied().collect();
+            keys.sort();
+            for k in keys {
+                println!("  confidence {k}: {}", hist[&k]);
+            }
+        }
+
+        Cmd::Query {
+            db,
+            from,
+            rel,
+            depth,
+            direction,
+        } => {
+            let dbv = load_db(&db)?;
+            let store = &dbv.store;
+            if store.node(&from).is_none() {
+                anyhow::bail!("unknown node '{from}'");
+            }
+            let rels: Option<HashSet<String>> = rel
+                .as_ref()
+                .map(|r| r.split(',').map(|s| s.trim().to_string()).collect());
+            match direction.as_str() {
+                "both" => {
+                    for (id, d) in query::neighborhood(store, &from, depth) {
+                        println!("depth {d}: {}", label(store, &id));
+                    }
+                }
+                "in" => {
+                    let mut seen: HashSet<String> = HashSet::new();
+                    let mut stack = vec![(from.clone(), 0usize)];
+                    seen.insert(from.clone());
+                    let mut out = vec![(from.clone(), 0)];
+                    while let Some((cur, d)) = stack.pop() {
+                        if d >= depth {
+                            continue;
+                        }
+                        for e in store.in_edges(&cur) {
+                            if let Some(r) = &rels {
+                                if !r.contains(&e.rel) {
+                                    continue;
+                                }
+                            }
+                            if seen.insert(e.from.clone()) {
+                                out.push((e.from.clone(), d + 1));
+                                stack.push((e.from.clone(), d + 1));
+                            }
+                        }
+                    }
+                    out.sort();
+                    for (id, d) in out {
+                        println!("depth {d}: {}", label(store, &id));
+                    }
+                }
+                _ => {
+                    for (id, d) in query::reachable(store, &from, rels.as_ref(), depth) {
+                        println!("depth {d}: {}", label(store, &id));
+                    }
+                }
+            }
+        }
+
+        Cmd::Gaps { db, below } => {
+            let dbv = load_db(&db)?;
+            let threshold =
+                Confidence::from_str(&below).with_context(|| format!("bad confidence '{below}'"))?;
+            let gaps = query::diligence_gaps(&dbv.store, threshold);
+            if gaps.is_empty() {
+                println!("no edges below {threshold}");
+            }
+            for e in gaps {
+                println!(
+                    "[{}] {} -[{}]-> {}  (source: {})",
+                    e.confidence(),
+                    e.from,
+                    e.rel,
+                    e.to,
+                    e.source()
+                );
+            }
+        }
+
+        Cmd::Chains {
+            db,
+            target,
+            max_depth,
+        } => {
+            let dbv = load_db(&db)?;
+            let store = &dbv.store;
+            if store.node(&target).is_none() {
+                anyhow::bail!("unknown node '{target}'");
+            }
+            let chains = query::leverage_chains(store, &target, max_depth);
+            if chains.is_empty() {
+                println!("no leverage chains ending at {}", label(store, &target));
+            }
+            for (i, p) in chains.iter().enumerate() {
+                println!(
+                    "chain {} [weakest: {}]: {}",
+                    i + 1,
+                    p.weakest(),
+                    query::format_path(p)
+                );
+            }
+        }
+
+        Cmd::Brief {
+            db,
+            target,
+            judge,
+            hypothesis,
+        } => {
+            let dbv = load_db(&db)?;
+            let store = &dbv.store;
+            let node = store
+                .node(&target)
+                .with_context(|| format!("unknown node '{target}'"))?;
+
+            // ---- deterministic facts (the 95%) ----
+            let mut facts = String::new();
+            facts.push_str(&format!("SUBJECT: {} ({})\n", node.label, node.id));
+            facts.push_str(&format!("TYPE: {:?}\n", node.node_type));
+            if !node.attrs.is_empty() {
+                facts.push_str(&format!(
+                    "ATTRS: {}\n",
+                    serde_json::to_string(&node.attrs).unwrap_or_default()
+                ));
+            }
+            facts.push_str("\nDIRECT FINDINGS:\n");
+            let mut findings: Vec<(&str, &str, Confidence)> = vec![];
+            for e in store.out_edges(&target) {
+                if e.rel == "has_finding" {
+                    if let Some(f) = store.node(&e.to) {
+                        findings.push((f.id.as_str(), f.label.as_str(), e.confidence()));
+                    }
+                }
+            }
+            findings.sort();
+            if findings.is_empty() {
+                facts.push_str("  (none)\n");
+            }
+            for (id, lab, c) in &findings {
+                facts.push_str(&format!("  [{c}] {lab} ({id})\n"));
+            }
+
+            facts.push_str("\nLEVERAGE CHAINS ENDING HERE:\n");
+            let chains = query::leverage_chains(store, &target, 4);
+            if chains.is_empty() {
+                facts.push_str("  (none)\n");
+            }
+            for p in chains.iter().take(10) {
+                facts.push_str(&format!(
+                    "  [weakest: {}] {}\n",
+                    p.weakest(),
+                    query::format_path(p)
+                ));
+            }
+
+            facts.push_str("\nDILIGENCE GAPS TOUCHING SUBJECT:\n");
+            let mut touched = 0;
+            for e in query::diligence_gaps(store, Confidence::Confirmed) {
+                if e.from == target || e.to == target {
+                    facts.push_str(&format!(
+                        "  [{}] {} -[{}]-> {} (source: {})\n",
+                        e.confidence(),
+                        e.from,
+                        e.rel,
+                        e.to,
+                        e.source()
+                    ));
+                    touched += 1;
+                }
+            }
+            if touched == 0 {
+                facts.push_str("  (none)\n");
+            }
+
+            // ---- the 5%: judgment points behind the trait ----
+            let j = judge_from_flag(&judge)?;
+            println!("{facts}");
+            if let Some(h) = hypothesis {
+                let s = j.score_hypothesis(&h, &facts)?;
+                println!("--- HYPOTHESIS SCORE [{}] ---", s.judge);
+                println!("score: {:.2}", s.score);
+                println!("verdict: {}", s.verdict);
+                println!("basis: {}", s.basis);
+            }
+            if judge.to_ascii_lowercase() != "none" {
+                let brief = j.write_brief(&format!("{} ({})", node.label, node.id), &facts)?;
+                println!("\n{brief}");
+            }
+        }
+
+        Cmd::Log {
+            db,
+            add,
+            actor,
+            list,
+            verify,
+        } => {
+            let mut dbv = load_db(&db)?;
+            let did_add = add.is_some();
+            if let Some(text) = add {
+                let seq = dbv.log.append(&actor, &text)?;
+                save_db(&db, &dbv)?;
+                println!("logged seq {seq}");
+            }
+            if verify {
+                dbv.log.verify()?;
+                println!("chain OK ({} entries)", dbv.log.entries.len());
+            }
+            if list {
+                for e in &dbv.log.entries {
+                    println!(
+                        "#{} {} [{}] {} (hash {})",
+                        e.seq,
+                        e.ts_utc,
+                        e.actor,
+                        e.text,
+                        &e.hash[..12]
+                    );
+                }
+            }
+            if !did_add && !list && !verify {
+                println!("nothing to do: pass --add, --list, or --verify");
+            }
+        }
+
+        Cmd::Layers { db } => {
+            let dbv = load_db(&db)?;
+            for layer in Layer::all() {
+                let nodes = layer_nodes(&dbv.store, layer);
+                println!("{layer} ({} nodes)", nodes.len());
+                for id in nodes {
+                    println!("  {}", label(&dbv.store, &id));
+                }
+            }
+        }
+
+        Cmd::Leverage { db, top } => {
+            let dbv = load_db(&db)?;
+            println!("leverage points (betweenness centrality, directed):");
+            for (id, score) in betweenness(&dbv.store).into_iter().take(top) {
+                println!("  {score:8.2}  {}", label(&dbv.store, &id));
+            }
+        }
+
+        Cmd::Friction { db } => {
+            let dbv = load_db(&db)?;
+            let cuts = cut_vertices(&dbv.store);
+            println!("frictions — cut vertices (whole graph):");
+            if cuts.is_empty() {
+                println!("  (none: graph stays connected under any single removal)");
+            }
+            for id in cuts {
+                println!("  {}", label(&dbv.store, &id));
+            }
+            println!("\nsingle points of failure per layer:");
+            for layer in Layer::all() {
+                let spof = layer_cut_vertices(&dbv.store, layer);
+                println!("  {layer}: {}", spof.len());
+                for id in spof {
+                    println!("    {}", label(&dbv.store, &id));
+                }
+            }
+        }
+
+        Cmd::Path { db, from, to } => {
+            let dbv = load_db(&db)?;
+            match shortest_path(&dbv.store, &from, &to) {
+                Some(nodes) => {
+                    println!("pressure path ({} hops):", nodes.len() - 1);
+                    for w in nodes.windows(2) {
+                        let rel = dbv.store.out_edges(&w[0]).iter().find(|e| e.to == w[1]);
+                        match rel {
+                            Some(e) => println!(
+                                "  {} -[{}]-> {}",
+                                label(&dbv.store, &w[0]),
+                                e.rel,
+                                label(&dbv.store, &w[1])
+                            ),
+                            None => println!("  {}", label(&dbv.store, &w[0])),
+                        }
+                    }
+                    println!("  {}", label(&dbv.store, nodes.last().unwrap()));
+                }
+                None => println!("no directed path from {from} to {to}"),
+            }
+        }
+
+        Cmd::Board { db, out, title } => {
+            let dbv = load_db(&db)?;
+            let html = render_board(&dbv.store, &title);
+            fs::write(&out, html)
+                .with_context(|| format!("writing board {}", out.display()))?;
+            println!(
+                "board written: {} ({} nodes, {} edges)",
+                out.display(),
+                dbv.store.nodes.len(),
+                dbv.store.edges.len()
+            );
+        }
+    }
+    Ok(())
+}

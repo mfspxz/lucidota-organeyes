@@ -1,0 +1,287 @@
+//! Deterministic entity-graph store.
+//!
+//! Ingest validates everything at the boundary: unique ids, `type:slug`
+//! id convention, controlled relationship vocabulary, edge endpoints that
+//! exist. After ingest, the store is a closed, queryable world — the core
+//! never guesses, never fetches, never hallucinates.
+
+use crate::model::{is_relation, Confidence, Edge, Layer, Node, NodeType};
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GraphStore {
+    pub nodes: HashMap<String, Node>,
+    pub edges: Vec<Edge>,
+    /// Adjacency: from_id -> indices into `edges`.
+    #[serde(skip)]
+    out_adj: HashMap<String, Vec<usize>>,
+    /// Reverse adjacency: to_id -> indices into `edges`.
+    #[serde(skip)]
+    in_adj: HashMap<String, Vec<usize>>,
+}
+
+impl GraphStore {
+    pub fn new() -> Self {
+        GraphStore::default()
+    }
+
+    /// Ingest nodes + edges from JSONL files, validating at the boundary.
+    pub fn ingest(nodes_path: &Path, edges_path: &Path) -> Result<Self> {
+        let mut store = GraphStore::new();
+
+        let nodes_text = fs::read_to_string(nodes_path)
+            .with_context(|| format!("reading nodes file {}", nodes_path.display()))?;
+        for (i, line) in nodes_text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let raw: RawNode = serde_json::from_str(line)
+                .with_context(|| format!("parsing node line {}", i + 1))?;
+            let node_type =
+                NodeType::from_str(&raw.node_type).with_context(|| {
+                    format!("node line {}: unknown type '{}'", i + 1, raw.node_type)
+                })?;
+            if !raw.id.starts_with(node_type.id_prefix()) {
+                anyhow::bail!(
+                    "node line {}: id '{}' does not match type prefix '{}'",
+                    i + 1,
+                    raw.id,
+                    node_type.id_prefix()
+                );
+            }
+            if store.nodes.contains_key(&raw.id) {
+                anyhow::bail!("node line {}: duplicate id '{}'", i + 1, raw.id);
+            }
+            // Layer assignment (deterministic): explicit attrs.layer wins,
+            // otherwise the node type maps. Finding nodes refine below.
+            let layer = raw
+                .attrs
+                .get("layer")
+                .and_then(|v| v.as_str())
+                .and_then(Layer::from_str)
+                .unwrap_or_else(|| Layer::base_for(node_type));
+            store.nodes.insert(
+                raw.id.clone(),
+                Node {
+                    id: raw.id,
+                    node_type,
+                    label: raw.label,
+                    layer,
+                    attrs: raw.attrs,
+                },
+            );
+        }
+
+        let edges_text = fs::read_to_string(edges_path)
+            .with_context(|| format!("reading edges file {}", edges_path.display()))?;
+        for (i, line) in edges_text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let edge: Edge = serde_json::from_str(line)
+                .with_context(|| format!("parsing edge line {}", i + 1))?;
+            if !is_relation(&edge.rel) {
+                anyhow::bail!(
+                    "edge line {}: relation '{}' not in controlled vocabulary",
+                    i + 1,
+                    edge.rel
+                );
+            }
+            if !store.nodes.contains_key(&edge.from) {
+                anyhow::bail!(
+                    "edge line {}: unknown endpoint '{}'",
+                    i + 1,
+                    edge.from
+                );
+            }
+            if !store.nodes.contains_key(&edge.to) {
+                anyhow::bail!("edge line {}: unknown endpoint '{}'", i + 1, edge.to);
+            }
+            store.add_edge(edge);
+        }
+
+        // Finding-layer inheritance: a finding with no explicit layer takes
+        // the layer of its lexicographically-first `has_finding` source.
+        store.resolve_finding_layers();
+
+        Ok(store)
+    }
+
+    /// Assign inherited layers to finding nodes lacking an explicit one.
+    /// Deterministic: sources sorted, first wins.
+    fn resolve_finding_layers(&mut self) {
+        // Collect first to avoid borrow issues.
+        let mut updates: Vec<(String, Layer)> = vec![];
+        let mut finding_ids: Vec<String> = self
+            .nodes
+            .iter()
+            .filter(|(_, n)| {
+                n.node_type == NodeType::Finding
+                    && n.attrs.get("layer").and_then(|v| v.as_str()).is_none()
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        finding_ids.sort();
+        for fid in finding_ids {
+            let mut sources: Vec<&str> = self
+                .in_edges(&fid)
+                .iter()
+                .filter(|e| e.rel == "has_finding")
+                .map(|e| e.from.as_str())
+                .collect();
+            sources.sort();
+            if let Some(src) = sources.first() {
+                if let Some(src_node) = self.nodes.get(*src) {
+                    let layer = src_node.layer;
+                    updates.push((fid, layer));
+                }
+            }
+        }
+        for (fid, layer) in updates {
+            if let Some(n) = self.nodes.get_mut(&fid) {
+                n.layer = layer;
+            }
+        }
+    }
+
+    fn add_edge(&mut self, edge: Edge) {
+        let idx = self.edges.len();
+        self.out_adj
+            .entry(edge.from.clone())
+            .or_default()
+            .push(idx);
+        self.in_adj.entry(edge.to.clone()).or_default().push(idx);
+        self.edges.push(edge);
+    }
+
+    /// Rebuild adjacency after deserialization (adjacency is not serialized).
+    pub fn rebuild_index(&mut self) {
+        self.out_adj.clear();
+        self.in_adj.clear();
+        for (idx, e) in self.edges.iter().enumerate() {
+            self.out_adj.entry(e.from.clone()).or_default().push(idx);
+            self.in_adj.entry(e.to.clone()).or_default().push(idx);
+        }
+    }
+
+    pub fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.get(id)
+    }
+
+    pub fn out_edges(&self, id: &str) -> Vec<&Edge> {
+        self.out_adj
+            .get(id)
+            .map(|v| v.iter().map(|&i| &self.edges[i]).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn in_edges(&self, id: &str) -> Vec<&Edge> {
+        self.in_adj
+            .get(id)
+            .map(|v| v.iter().map(|&i| &self.edges[i]).collect())
+            .unwrap_or_default()
+    }
+
+    /// Confidence histogram over edges: how much of the graph is proven.
+    pub fn confidence_histogram(&self) -> HashMap<Confidence, usize> {
+        let mut h = HashMap::new();
+        for e in &self.edges {
+            *h.entry(e.confidence()).or_insert(0) += 1;
+        }
+        h
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct RawNode {
+    id: String,
+    #[serde(rename = "type")]
+    node_type: String,
+    label: String,
+    #[serde(default)]
+    attrs: HashMap<String, serde_json::Value>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn rejects_unknown_relation() {
+        let dir = std::env::temp_dir().join("orgmap-test-1");
+        let _ = fs::create_dir_all(&dir);
+        let np = dir.join("n.jsonl");
+        let ep = dir.join("e.jsonl");
+        let mut f = fs::File::create(&np).unwrap();
+        writeln!(f, "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}").unwrap();
+        writeln!(f, "{{\"id\":\"person:b\",\"type\":\"person\",\"label\":\"B\"}}").unwrap();
+        let mut f = fs::File::create(&ep).unwrap();
+        writeln!(f, "{{\"from\":\"person:a\",\"to\":\"person:b\",\"rel\":\"mindmelds\"}}").unwrap();
+        let err = GraphStore::ingest(&np, &ep).unwrap_err();
+        assert!(err.to_string().contains("controlled vocabulary"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_dangling_endpoint() {
+        let dir = std::env::temp_dir().join("orgmap-test-2");
+        let _ = fs::create_dir_all(&dir);
+        let np = dir.join("n.jsonl");
+        let ep = dir.join("e.jsonl");
+        let mut f = fs::File::create(&np).unwrap();
+        writeln!(f, "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}").unwrap();
+        let mut f = fs::File::create(&ep).unwrap();
+        writeln!(f, "{{\"from\":\"person:a\",\"to\":\"person:ghost\",\"rel\":\"owns\"}}").unwrap();
+        let err = GraphStore::ingest(&np, &ep).unwrap_err();
+        assert!(err.to_string().contains("unknown endpoint"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_id_prefix_mismatch() {
+        let dir = std::env::temp_dir().join("orgmap-test-3");
+        let _ = fs::create_dir_all(&dir);
+        let np = dir.join("n.jsonl");
+        let ep = dir.join("e.jsonl");
+        let mut f = fs::File::create(&np).unwrap();
+        writeln!(f, "{{\"id\":\"product:a\",\"type\":\"person\",\"label\":\"A\"}}").unwrap();
+        fs::File::create(&ep).unwrap();
+        let err = GraphStore::ingest(&np, &ep).unwrap_err();
+        assert!(err.to_string().contains("does not match type prefix"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adjacency_roundtrip() {
+        let dir = std::env::temp_dir().join("orgmap-test-4");
+        let _ = fs::create_dir_all(&dir);
+        let np = dir.join("n.jsonl");
+        let ep = dir.join("e.jsonl");
+        let mut f = fs::File::create(&np).unwrap();
+        writeln!(f, "{{\"id\":\"person:a\",\"type\":\"person\",\"label\":\"A\"}}").unwrap();
+        writeln!(f, "{{\"id\":\"company:c\",\"type\":\"company\",\"label\":\"C\"}}").unwrap();
+        let mut f = fs::File::create(&ep).unwrap();
+        writeln!(
+            f,
+            "{{\"from\":\"person:a\",\"to\":\"company:c\",\"rel\":\"owns\",\"attrs\":{{\"confidence\":\"confirmed\"}}}}"
+        )
+        .unwrap();
+        let mut s = GraphStore::ingest(&np, &ep).unwrap();
+        assert_eq!(s.out_edges("person:a").len(), 1);
+        assert_eq!(s.in_edges("company:c").len(), 1);
+        // serialize -> deserialize -> rebuild index
+        let json = serde_json::to_string(&s).unwrap();
+        let mut s2: GraphStore = serde_json::from_str(&json).unwrap();
+        s2.rebuild_index();
+        assert_eq!(s2.out_edges("person:a").len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+}
