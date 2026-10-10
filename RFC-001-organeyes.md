@@ -314,3 +314,22 @@ Per `~/workspace/dogfood/audit/RIGOR-AUDIT.md`: no runtime-adversary arms race
 - **Model-behavior ledger** (`src/behavior.rs`): every Judge call appends
   model, prompt/output token estimates, and behavior notes to
   `~/workspace/model-behavior/organeyes-judge.jsonl`.
+
+### 8a. Verdict-bucketing known limitations (design notes, 2026-10-10)
+
+- The INFERRED badge is coarse by design: 1 confirmed edge among 100
+  contradicted ones badges the same as 99/100. The exact proportion is
+  always in the verdict `reason` string — the badge is coarse, the reason
+  is precise. No hidden precision is claimed.
+- Node-level confidence does not move the badge (edge-set only); it moves
+  the `analytic_warnings` WARN list instead. A SOURCED badge with a
+  speculative-node WARN next to it is the honest combination.
+- Empty edge set badges UNKNOWN even when emptiness is a known fact.
+  OrganEyes never asserts graph completeness, so UNKNOWN is the honest
+  default; a future `completeness` assertion on the graph would be the
+  thing that upgrades it, not a bucket tweak.
+- Model-behavior measurement 2026-10-10: deepseek-flash leaked its full
+  CoT into stdout on a verdict-critique prompt despite an explicit
+  output-only instruction (temp 0.1) — discarded, recorded in
+  `~/workspace/model-behavior/LEDGER.md` and `organeyes-judge.jsonl`.
+  Short structured critique routes to direct writing or Gemini.
