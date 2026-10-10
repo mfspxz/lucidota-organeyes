@@ -9,6 +9,10 @@ The dispatcher decides. The operator executes. No judgment calls in between.
    (reconcile its lanes against in-flight/dispatched first — kills duplicates). The hook plans,
    the main agent dispatches; both derive from the same DAG so they agree.
 3. Otherwise run: `python3 ~/workspace/organeyes/dispatch.py next`
+4. TWO-DRIVER RULE (2026-10-10): the main-chat agent also drives this machine.
+   `dispatch-state.json` is the shared lock. On every wake, read it FIRST: if the ready set is
+   already recorded as dispatched (by either driver), DO NOT re-spawn — verify only.
+   Never race a spawn; the record step is the lock.
 3. brief-lint every brief in `.ready` — `~/workspace/full-send/brief-lint.sh <brief>` must exit 0.
 4. Spawn EXACTLY one subagent per `.ready` lane. Spawn message carries: the brief path
    (read in full), the Groq-only policy + re-read of `~/workspace/skills/groq/SKILL.md`
