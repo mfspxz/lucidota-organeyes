@@ -109,7 +109,7 @@ Singleton keys (1/72 each) — documented for completeness:
 | `via` | string |
 | `freq` | string |
 
-Total distinct node-attrs keys: 60.
+Total distinct node-attrs keys: 63 (10 frequent + 12 less-frequent + 41 singletons; verified by full-file census 2026-10-10).
 
 ## edges.jsonl
 
