@@ -588,9 +588,12 @@ mod tests {
 
     #[test]
     fn missing_confidence_degrades_to_unverified() {
-        let e = Edge::new("person:a", "owns", "company:c")
-            .unwrap()
-            .with_sources(vec![source::SourceRef::fixture()]);
+        let e = Edge {
+            from: "a".into(),
+            to: "b".into(),
+            rel: "owns".into(),
+            attrs: HashMap::new(),
+        };
         assert_eq!(e.confidence(), Confidence::Unverified);
     }
 
