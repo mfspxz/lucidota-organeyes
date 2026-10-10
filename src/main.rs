@@ -11,6 +11,7 @@
 
 mod analytics;
 mod board;
+mod digest;
 mod finding_log;
 mod judge;
 mod model;
@@ -140,6 +141,16 @@ enum Cmd {
         out: PathBuf,
         #[arg(long, default_value = "OrganEyes board")]
         title: String,
+    },
+    /// Recompute the content-address chain: graph digest, log chain, and
+    /// deterministic re-run of the analytics. Optionally check a board
+    /// receipt against recomputation.
+    Verify {
+        #[arg(long)]
+        db: PathBuf,
+        /// Path to a board receipt JSON to check.
+        #[arg(long)]
+        receipt: Option<PathBuf>,
     },
 }
 
@@ -489,6 +500,85 @@ fn main() -> Result<()> {
                 dbv.store.nodes.len(),
                 dbv.store.edges.len()
             );
+        }
+
+        Cmd::Verify { db, receipt } => {
+            let dbv = load_db(&db)?;
+            let store = &dbv.store;
+            // 1. log chain
+            dbv.log.verify()?;
+            println!(
+                "log chain OK ({} entries, head {})",
+                dbv.log.entries.len(),
+                dbv.log
+                    .entries
+                    .last()
+                    .map(|e| e.hash[..12].to_string())
+                    .unwrap_or_else(|| "GENESIS".to_string())
+            );
+            // 2. content address of the input graph
+            let gd = digest::graph_digest(store);
+            println!("graph digest: {gd} ({} nodes, {} edges)", store.nodes.len(), store.edges.len());
+            // 3. deterministic re-run of the analytics, digested
+            let b = betweenness(store);
+            let b_canon: String = b
+                .iter()
+                .map(|(id, s)| format!("{id}={s:.6}"))
+                .collect::<Vec<_>>()
+                .join(";");
+            let b_dig = digest::analytic_digest("betweenness", &gd, digest::CODE_VERSION, &b_canon);
+            println!("betweenness digest: {b_dig} ({} nodes scored)", b.len());
+            let cuts = cut_vertices(store);
+            let c_dig = digest::analytic_digest(
+                "cut_vertices",
+                &gd,
+                digest::CODE_VERSION,
+                &cuts.join(";"),
+            );
+            println!("cut_vertices digest: {c_dig} ({} frictions)", cuts.len());
+            let mut layer_digs = vec![];
+            for layer in Layer::all() {
+                let spof = layer_cut_vertices(&dbv.store, layer);
+                let d = digest::analytic_digest(
+                    &format!("layer_cut_vertices:{layer}"),
+                    &gd,
+                    digest::CODE_VERSION,
+                    &spof.join(";"),
+                );
+                println!("layer_cut_vertices:{layer} digest: {d} ({} spof)", spof.len());
+                layer_digs.push(d);
+            }
+            // 4. optional receipt check
+            if let Some(rp) = receipt {
+                let text = fs::read_to_string(&rp)
+                    .with_context(|| format!("reading receipt {}", rp.display()))?;
+                let r: serde_json::Value = serde_json::from_str(&text)?;
+                let rgd = r
+                    .get("input_graph_digest")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if rgd != gd {
+                    anyhow::bail!(
+                        "receipt input_graph_digest mismatch: receipt {rgd} vs recomputed {gd}"
+                    );
+                }
+                let rb = r
+                    .pointer("/analytic_digests/betweenness")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if rb != b_dig {
+                    anyhow::bail!("receipt betweenness digest mismatch");
+                }
+                let rc = r
+                    .pointer("/analytic_digests/cut_vertices")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if rc != c_dig {
+                    anyhow::bail!("receipt cut_vertices digest mismatch");
+                }
+                println!("receipt {} matches recomputation", rp.display());
+            }
+            println!("VERIFY OK (code version {})", digest::CODE_VERSION);
         }
     }
     Ok(())

@@ -278,3 +278,39 @@ never read-modify-write (breaks hash chains).
 - Rust-first: no new Python components. No timers driving anything (event-chained).
 - This RFC does not merge OrganEyes into wreck — sibling projects; convergence is
   Zack's call (`~/workspace/wreck/NOTES-orgmap-agency.md`).
+
+## 8. Hardening (2026-10-10 — rigor-audit application)
+
+Per `~/workspace/dogfood/audit/RIGOR-AUDIT.md`: no runtime-adversary arms race
+(R-2), no unsigned claims of verification power (R-8), no silent unknown-debt
+(R-4), reversals first-class (R-1/R-9).
+
+- **Content-addressed analytics** (`src/digest.rs`): every analytic output is
+  bound to `SHA-256(canonical graph) + algorithm name + code version`.
+  `organeyes verify --db` recomputes the graph digest, verifies the log chain,
+  re-runs betweenness / cut vertices / per-layer cuts deterministically, and
+  optionally checks a board receipt against recomputation.
+- **Falsification ledger with reversals** (`src/finding_log.rs`): entry kinds
+  `finding` / `fix-verification` (carries `class_scope`, default
+  `instance-only`) / `reversal` (names `supersedes_seq`, old claim, evidence,
+  new claim). A fix is never claimed PROVEN until a re-attack signs off.
+- **Claim verdicts on every analytic** (`src/verdict.rs`): each analytic
+  output carries SOURCED (backed by confirmed/likely structure) / INFERRED
+  (derived, algorithm named) / UNKNOWN (insufficient graph), rendered as
+  badges on the board. `organeyes validate` adds pass/warn/fail severities:
+  fail = structural, warn = soft (duplicates, self-loops, speculative nodes
+  feeding analytics, single-source leverage claims).
+- **Exportable log, honestly unsigned** (`log --intoto`): in-toto Statement v1
+  with dual sha256 subjects, `signature_scheme: "ed25519"` marked
+  DECLARED-UNSIGNED — zero verification power claimed beyond the hash chain.
+- **Board receipt envelope** (`board --out`): fixed-shape JSON with
+  input-graph digest, analytic digests, verdicts, timestamp, actor.
+- **Adversarial fixtures** (`src/adversarial.rs`): 12 fixtures attempting to
+  produce misleading analytics; each must PASS by demonstrating the guard
+  (badge/warn label), not by being fixed away.
+- **Panopticon substrate**: `export-graph` emits panopticon-schema
+  nodes.jsonl/edges.jsonl; `ingest` reads the agency graph
+  (`~/workspace/growth-agency/graph/`) directly.
+- **Model-behavior ledger** (`src/behavior.rs`): every Judge call appends
+  model, prompt/output token estimates, and behavior notes to
+  `~/workspace/model-behavior/organeyes-judge.jsonl`.

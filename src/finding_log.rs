@@ -4,7 +4,8 @@
 //! tamper-evident: any edit or deletion breaks the chain. SHA-256 via the
 //! `sha2` crate — no hand-rolled crypto, ever.
 
-use anyhow::{Context, Result};
+use crate::digest::{hex_encode, utc_now_iso};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -42,51 +43,6 @@ impl LogEntry {
             hash,
         }
     }
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
-}
-
-fn utc_now_iso() -> Result<String> {
-    // std-only UTC clock: read /proc? No — use SystemTime and format manually.
-    // We avoid the `time`/`chrono` crates to keep the dependency tree minimal.
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .context("system clock before epoch")?
-        .as_secs();
-    Ok(format_epoch_utc(secs))
-}
-
-/// Format unix seconds as `YYYY-MM-DDTHH:MM:SSZ` without external crates.
-fn format_epoch_utc(secs: u64) -> String {
-    // Days since epoch -> civil date (Howard Hinnant's algorithm).
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097; // [0, 146096]
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
-    let mp = (5 * doy + 2) / 153; // [0, 11]
-    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
-    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
-    let year = if m <= 2 { y + 1 } else { y };
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        year,
-        m,
-        d,
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    )
 }
 
 /// The append-only log. Entries are never mutated in place.
@@ -134,6 +90,7 @@ impl FindingLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::digest::format_epoch_utc;
 
     #[test]
     fn append_and_verify_roundtrip() {
