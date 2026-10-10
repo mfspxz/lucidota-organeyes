@@ -15,6 +15,7 @@ use crate::analytics::betweenness;
 use crate::model::{Confidence, Edge};
 use crate::store::GraphStore;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fmt;
 
 /// Explicit claim verdict for one analytic output.
@@ -152,25 +153,88 @@ pub fn friction_verdicts(store: &GraphStore, cuts: &[String]) -> Vec<AnalyticVer
         .collect()
 }
 
-/// Pressure-path verdict: verdict over the edges along the path. A path
-/// through unsourced hops is not a sourced claim, however short.
-pub fn path_verdict(store: &GraphStore, path: &[String]) -> AnalyticVerdict {
-    let mut edges: Vec<&Edge> = vec![];
-    for w in path.windows(2) {
-        if let Some(e) = store
-            .out_edges(&w[0])
-            .into_iter()
-            .find(|e| e.to == w[1])
-        {
-            edges.push(e);
+/// Soft warnings that depend on analytics (consumed by the `validate`
+/// CLI and the adversarial suite — the named consumer, audit R-6):
+/// speculative/unverified nodes feeding top-leverage analytics, and
+/// single-source leverage claims.
+pub fn analytic_warnings(store: &GraphStore) -> Vec<String> {
+    let mut warns = vec![];
+    let top: Vec<String> = betweenness(store)
+        .into_iter()
+        .take(5)
+        .map(|(id, _)| id)
+        .collect();
+    for id in &top {
+        let mut nbrs: HashSet<&str> = HashSet::new();
+        for e in store.out_edges(id) {
+            nbrs.insert(e.to.as_str());
+        }
+        for e in store.in_edges(id) {
+            nbrs.insert(e.from.as_str());
+        }
+        nbrs.insert(id.as_str());
+        for nid in nbrs {
+            if let Some(n) = store.node(nid) {
+                if let Some(c) = n.declared_confidence() {
+                    if matches!(c, Confidence::Speculative | Confidence::Unverified) {
+                        warns.push(format!(
+                            "node {nid} declares {c} confidence and touches top-leverage node {id}"
+                        ));
+                    }
+                }
+            }
         }
     }
-    let (verdict, reason) = if edges.len() + 1 == path.len() {
+    if let Some(top_id) = top.first() {
+        let mut sources: HashSet<&str> = HashSet::new();
+        for e in store.out_edges(top_id) {
+            sources.insert(e.source());
+        }
+        for e in store.in_edges(top_id) {
+            sources.insert(e.source());
+        }
+        sources.remove("unknown");
+        if sources.len() == 1 {
+            warns.push(format!(
+                "top leverage node {top_id} rests on a single source: {}",
+                sources.iter().next().unwrap()
+            ));
+        }
+    }
+    warns
+}
+
+/// Pressure-path verdict: verdict over the edges along the path. A path
+/// through unsourced hops is not a sourced claim, however short.
+/// ALL parallel edges on each hop count: the claim rests on the full
+/// evidence for the hop, not the first edge found.
+pub fn path_verdict(store: &GraphStore, path: &[String]) -> AnalyticVerdict {
+    let mut edges: Vec<&Edge> = vec![];
+    let mut hops_covered = 0;
+    for w in path.windows(2) {
+        let hop_edges: Vec<&Edge> = store
+            .out_edges(&w[0])
+            .into_iter()
+            .filter(|e| e.to == w[1])
+            .collect();
+        if hop_edges.is_empty() {
+            let v = AnalyticVerdict {
+                analytic: "shortest_path".to_string(),
+                subject: path.join(" -> "),
+                verdict: ClaimVerdict::Unknown,
+                reason: "shortest_path: path hops do not match stored edges".to_string(),
+            };
+            return v;
+        }
+        hops_covered += 1;
+        edges.extend(hop_edges);
+    }
+    let (verdict, reason) = if hops_covered + 1 == path.len() && !path.is_empty() {
         verdict_for_edges("shortest_path", &edges)
     } else {
         (
             ClaimVerdict::Unknown,
-            "shortest_path: path hops do not match stored edges".to_string(),
+            "shortest_path: insufficient graph — empty path".to_string(),
         )
     };
     AnalyticVerdict {

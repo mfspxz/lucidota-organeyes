@@ -8,7 +8,7 @@
 use crate::model::{is_relation, Confidence, Edge, Layer, Node, NodeType};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -195,6 +195,45 @@ impl GraphStore {
             *h.entry(e.confidence()).or_insert(0) += 1;
         }
         h
+    }
+
+    /// Soft structural warnings: duplicate edges (multiplicity is not
+    /// redundancy — a cut vertex masked by duplicated edges is still a
+    /// cut vertex) and self-loops. Ingest allows these through (they are
+    /// not invalid); this is the named consumer that surfaces them, so
+    /// the detector is not a tripwire without a consumer (audit R-6).
+    pub fn soft_warnings(&self) -> Vec<String> {
+        let mut warns = vec![];
+        let mut seen: HashSet<(String, String, String)> = HashSet::new();
+        for e in &self.edges {
+            let key = (e.from.clone(), e.to.clone(), e.rel.clone());
+            if !seen.insert(key) {
+                warns.push(format!(
+                    "duplicate edge {} -[{}]-> {} (multiplicity is not redundancy)",
+                    e.from, e.rel, e.to
+                ));
+            }
+            if e.from == e.to {
+                warns.push(format!("self-loop on {} (rel {})", e.from, e.rel));
+            }
+        }
+        warns
+    }
+
+    #[cfg(test)]
+    pub fn from_parts(nodes: Vec<Node>, edges: Vec<Edge>) -> Self {
+        // Test-only: production ingest goes through `ingest` (boundary
+        // validation). Rebuilds the index and resolves finding layers so
+        // analytics behave identically to an ingested store.
+        let mut store = GraphStore::new();
+        for n in nodes {
+            store.nodes.insert(n.id.clone(), n);
+        }
+        for e in edges {
+            store.add_edge(e);
+        }
+        store.resolve_finding_layers();
+        store
     }
 }
 

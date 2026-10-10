@@ -19,6 +19,9 @@ mod query;
 mod store;
 mod verdict;
 
+#[cfg(test)]
+mod adversarial;
+
 use analytics::{betweenness, cut_vertices, layer_cut_vertices, layer_nodes, shortest_path};
 use anyhow::{Context, Result};
 use board::render_board;
@@ -667,7 +670,6 @@ fn main() -> Result<()> {
             let dbv = load_db(&db)?;
             let store = &dbv.store;
             let mut fails: Vec<String> = vec![];
-            let mut warns: Vec<String> = vec![];
 
             // ---- fail: structural (fail-closed at ingest; re-checked here
             // against hand-edited db files) ----
@@ -691,69 +693,9 @@ fn main() -> Result<()> {
                 }
             }
 
-            // ---- warn: soft ----
-            let mut seen: HashSet<(String, String, String)> = HashSet::new();
-            for e in &store.edges {
-                let key = (e.from.clone(), e.to.clone(), e.rel.clone());
-                if !seen.insert(key) {
-                    warns.push(format!(
-                        "duplicate edge {} -[{}]-> {} (multiplicity is not redundancy)",
-                        e.from, e.rel, e.to
-                    ));
-                }
-                if e.from == e.to {
-                    warns.push(format!("self-loop on {} (rel {})", e.from, e.rel));
-                }
-            }
-
-            // speculative/unverified nodes feeding the analytics
-            let top: Vec<String> = betweenness(store)
-                .into_iter()
-                .take(5)
-                .map(|(id, _)| id)
-                .collect();
-            for id in &top {
-                let mut nbrs: HashSet<&str> = HashSet::new();
-                for e in store.out_edges(id) {
-                    nbrs.insert(e.to.as_str());
-                }
-                for e in store.in_edges(id) {
-                    nbrs.insert(e.from.as_str());
-                }
-                nbrs.insert(id.as_str());
-                for nid in nbrs {
-                    if let Some(n) = store.node(nid) {
-                        if let Some(c) = n.declared_confidence() {
-                            if matches!(
-                                c,
-                                Confidence::Speculative | Confidence::Unverified
-                            ) {
-                                warns.push(format!(
-                                    "node {nid} declares {c} confidence and touches top-leverage node {id}"
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-
-            // single-source leverage claims
-            if let Some(top_id) = top.first() {
-                let mut sources: HashSet<&str> = HashSet::new();
-                for e in store.out_edges(top_id) {
-                    sources.insert(e.source());
-                }
-                for e in store.in_edges(top_id) {
-                    sources.insert(e.source());
-                }
-                sources.remove("unknown");
-                if sources.len() == 1 {
-                    warns.push(format!(
-                        "top leverage node {top_id} rests on a single source: {}",
-                        sources.iter().next().unwrap()
-                    ));
-                }
-            }
+            // ---- warn: soft (named consumers live in store/verdict) ----
+            let mut warns = store.soft_warnings();
+            warns.extend(verdict::analytic_warnings(store));
 
             for f in &fails {
                 println!("FAIL: {f}");
