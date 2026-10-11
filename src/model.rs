@@ -1385,3 +1385,471 @@ mod edge_tests {
         assert_eq!(edge_failures, 1, "only the missing-'to' record fails at the edge type");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Node JSONL parser — work order B-07.
+//
+// One JSON object per line. Strict deserialization per
+// `docs/contracts/ids.md` §A-10 (the `id` field must be a valid canonical
+// `<kind>:<slug>` node ID *as given* — no canonicalization at the boundary;
+// producers emit canonical lines, the serializer below does too). Every
+// parse failure carries a 1-based physical line number and an E_ code per
+// `docs/contracts/errors.md`.
+//
+// The sibling file `ingest.rs` is declared here (not in main.rs) so this
+// lane's authorized files stay exactly `src/model.rs` + `src/ingest.rs`.
+// ---------------------------------------------------------------------------
+#[path = "ingest.rs"]
+pub mod ingest;
+
+/// Node JSONL line parser: strict schema, line-numbered E-code errors,
+/// byte-identical round-trip on canonical lines.
+pub mod node_jsonl {
+    use super::{Layer, Node, NodeType};
+    use std::collections::HashMap;
+    use std::fmt;
+
+    /// Error-code vocabulary subset used by the node parser.
+    pub const E_PARSE: &str = "E_PARSE";
+    pub const E_SCHEMA: &str = "E_SCHEMA";
+    pub const E_DUP: &str = "E_DUP";
+    pub const E_VOCAB: &str = "E_VOCAB";
+
+    fn fail(line: usize, code: &'static str, detail: impl Into<String>) -> NodeParseError {
+        NodeParseError {
+            line,
+            code,
+            detail: detail.into(),
+            file: None,
+        }
+    }
+
+    /// One line-numbered node parse failure (errors.md §"Line-numbered parse
+    /// errors"). `line` is 1-based and counts every physical line, including
+    /// blanks (blanks are skipped during parse but keep their numbers).
+    /// `detail` is one clause, no trailing period, identifiers in single
+    /// quotes — the same clause used in both human and JSONL forms.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct NodeParseError {
+        pub line: usize,
+        pub code: &'static str,
+        pub detail: String,
+        /// File path the error is bound to. Set by the file-ingest layer
+        /// (`ingest::parse_nodes_file`); `None` for in-memory parses.
+        pub file: Option<String>,
+    }
+
+    impl NodeParseError {
+        /// Attach the file path this error is bound to.
+        pub fn with_file(mut self, path: impl Into<String>) -> Self {
+            self.file = Some(path.into());
+            self
+        }
+
+        /// Canonical human form per errors.md:
+        /// `organeyes: <path>:<line>: error[<CODE>]: <detail>`
+        pub fn human(&self) -> String {
+            let path = self.file.as_deref().unwrap_or("<input>");
+            format!(
+                "organeyes: {path}:{}: error[{}]: {}",
+                self.line, self.code, self.detail
+            )
+        }
+
+        /// Machine form per errors.md (`--diagnostics jsonl`): one JSON
+        /// object per line with ts/level/code/file/line/message. `file` is
+        /// omitted when the error is not file-bound.
+        pub fn jsonl(&self, ts: &str) -> String {
+            let mut v = serde_json::json!({
+                "ts": ts,
+                "level": "error",
+                "code": self.code,
+                "line": self.line,
+                "message": self.detail.clone(),
+            });
+            if let Some(p) = &self.file {
+                v["file"] = serde_json::json!(p);
+            }
+            v.to_string()
+        }
+    }
+
+    impl fmt::Display for NodeParseError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "{}", self.human())
+        }
+    }
+
+    impl std::error::Error for NodeParseError {}
+
+    /// Strict record shape for one node line. Unknown top-level fields are
+    /// rejected (`deny_unknown_fields`): a silently dropped field would
+    /// break the byte-identical round-trip guarantee, so strictness is
+    /// structural, not cosmetic. `layer` is `String` (not `Layer`) so a
+    /// misspelled value classifies as E_VOCAB, not E_PARSE.
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct RawNode {
+        id: String,
+        #[serde(rename = "type")]
+        node_type: String,
+        label: String,
+        #[serde(default)]
+        layer: Option<String>,
+        #[serde(default)]
+        attrs: HashMap<String, serde_json::Value>,
+    }
+
+    /// Parse one node line into a `Node`. Strict per A-10: the `id` must
+    /// already be a valid canonical node ID — anything the grammar rejects
+    /// is E_SCHEMA, never silently canonicalized.
+    ///
+    /// Error classification:
+    /// - `E_PARSE` — the line is not valid JSON at all.
+    /// - `E_SCHEMA` — valid JSON, wrong shape: missing/mistyped field,
+    ///   unknown field, invalid node ID, id/type prefix mismatch.
+    /// - `E_VOCAB` — unknown `type` value, unknown `layer` value, or
+    ///   non-string layer (controlled vocabularies, never coerced).
+    pub fn parse_node_line(line: &str, line_no: usize) -> Result<Node, NodeParseError> {
+        let raw: RawNode = match serde_json::from_str(line) {
+            Ok(r) => r,
+            Err(e) => {
+                let detail = e.to_string().lines().next().unwrap_or_default().to_string();
+                // Distinguish "not JSON" (E_PARSE) from "JSON but wrong
+                // shape" (E_SCHEMA): if it parses as a bare Value, the
+                // syntax is fine and the schema is the problem.
+                if serde_json::from_str::<serde_json::Value>(line).is_ok() {
+                    return Err(fail(line_no, E_SCHEMA, detail));
+                }
+                return Err(fail(line_no, E_PARSE, detail));
+            }
+        };
+
+        if let Err(id_err) = super::validate_node_id(&raw.id) {
+            return Err(fail(
+                line_no,
+                E_SCHEMA,
+                format!("invalid node id '{}': {id_err}", raw.id),
+            ));
+        }
+
+        let node_type = NodeType::from_str(&raw.node_type).ok_or_else(|| {
+            fail(
+                line_no,
+                E_VOCAB,
+                format!("unknown type '{}'", raw.node_type),
+            )
+        })?;
+
+        if !raw.id.starts_with(node_type.id_prefix()) {
+            return Err(fail(
+                line_no,
+                E_SCHEMA,
+                format!(
+                    "id '{}' does not match type prefix '{}'",
+                    raw.id,
+                    node_type.id_prefix()
+                ),
+            ));
+        }
+
+        // Layer assignment (B-05/A-12): explicit layer wins, exactly parsed,
+        // never coerced. `attrs.layer` takes precedence over the top-level
+        // `layer` field (matches store::ingest); absent layer defaults to
+        // the type base layer.
+        let layer = match raw.attrs.get("layer") {
+            None => match raw.layer.as_deref() {
+                None => Layer::base_for(node_type),
+                Some(s) => Layer::from_str(s).ok_or_else(|| {
+                    fail(line_no, E_VOCAB, format!("unknown layer '{s}'"))
+                })?,
+            },
+            Some(v) => match v.as_str() {
+                Some(s) => Layer::from_str(s).ok_or_else(|| {
+                    fail(line_no, E_VOCAB, format!("unknown layer '{s}'"))
+                })?,
+                None => {
+                    return Err(fail(
+                        line_no,
+                        E_VOCAB,
+                        "invalid layer type (expected string)",
+                    ));
+                }
+            },
+        };
+
+        Ok(Node {
+            id: raw.id,
+            node_type,
+            label: raw.label,
+            layer,
+            attrs: raw.attrs,
+        })
+    }
+
+    /// Parse a whole node-JSONL document. Blank lines are skipped but keep
+    /// their 1-based numbers (errors.md). A duplicate id within one
+    /// document is E_DUP, attributed to the second occurrence's line.
+    pub fn parse_nodes_doc(text: &str) -> Result<Vec<Node>, NodeParseError> {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut out = Vec::new();
+        for (i, line) in text.lines().enumerate() {
+            let line_no = i + 1;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let node = parse_node_line(line.trim(), line_no)?;
+            if let Some(&first) = seen.get(&node.id) {
+                return Err(fail(
+                    line_no,
+                    E_DUP,
+                    format!(
+                        "duplicate id '{}' (first seen on line {first})",
+                        node.id
+                    ),
+                ));
+            }
+            seen.insert(node.id.clone(), line_no);
+            out.push(node);
+        }
+        Ok(out)
+    }
+
+    /// Serialize a node back to its canonical one-line JSONL form.
+    /// Field order: id, type, label, layer, attrs; attrs keys sorted
+    /// (`model::sorted_attrs`) so the output is deterministic.
+    ///
+    /// Byte-identical round-trip: for a line already in this canonical form,
+    /// `serialize_node(&parse_node_line(line, 1)?) == line`. Lines in the
+    /// legacy store form (layer inside `attrs`, or no layer at all) parse
+    /// successfully but normalize to the canonical form — e.g. a missing
+    /// layer becomes the explicit type-base layer — so re-serialization
+    /// differs by exactly that normalization.
+    pub fn serialize_node(node: &Node) -> String {
+        // Node is a plain data struct; serialization cannot fail.
+        serde_json::to_string(node).expect("Node serialization is infallible")
+    }
+
+    /// Serialize a node set as a document: one canonical line per node,
+    /// LF-joined, trailing newline.
+    pub fn serialize_nodes_doc(nodes: &[Node]) -> String {
+        let mut out = String::new();
+        for n in nodes {
+            out.push_str(&serialize_node(n));
+            out.push('\n');
+        }
+        out
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::fs;
+
+        fn fixture(name: &str) -> String {
+            fs::read_to_string(format!(
+                "{}/tests/fixtures/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap()
+        }
+
+        /// Node lines only from a fixture: strip '#' annotations, blanks,
+        /// and edge lines (which carry "from"/"to", not "id").
+        fn node_lines(text: &str) -> Vec<&str> {
+            text.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#') && l.contains("\"id\""))
+                .collect()
+        }
+
+        #[test]
+        fn parses_known_answer_node_lines() {
+            let text = fixture("known-answer.jsonl");
+            let lines = node_lines(&text);
+            assert_eq!(lines.len(), 7, "known-answer fixture node count");
+            let mut ids: Vec<String> = vec![];
+            for (i, line) in lines.iter().enumerate() {
+                let n = parse_node_line(line, i + 1).unwrap();
+                // company:a — id prefix matches declared type.
+                assert!(n.id.starts_with("company:"));
+                assert_eq!(n.node_type, NodeType::Company);
+                // Fixture lines carry no layer: absent -> type base.
+                assert_eq!(n.layer, Layer::Jurisdictional);
+                ids.push(n.id);
+            }
+            assert!(ids.contains(&"company:a".to_string()));
+            assert!(ids.contains(&"company:g".to_string()));
+        }
+
+        #[test]
+        fn canonical_round_trip_is_byte_identical() {
+            // Canonical form: id, type, label, layer, attrs (attrs sorted).
+            let lines = [
+                r#"{"id":"person:sean-jordan","type":"person","label":"Sean Jordan","layer":"human","attrs":{"apple":1,"middle":{"nested":true},"zebra":"last"}}"#,
+                r#"{"id":"company:embed-ai-solutions-ltd","type":"company","label":"Embed AI Solutions Ltd","layer":"jurisdictional","attrs":{}}"#,
+                r#"{"id":"company:a","type":"company","label":"Alpha Holdings","layer":"jurisdictional","attrs":{"layer":"jurisdictional"}}"#,
+            ];
+            for line in lines {
+                let n = parse_node_line(line, 1).unwrap();
+                assert_eq!(
+                    serialize_node(&n),
+                    line,
+                    "parse->serialize must be byte-identical"
+                );
+                // serialize->parse->serialize is stable too.
+                let n2 = parse_node_line(&serialize_node(&n), 1).unwrap();
+                assert_eq!(serialize_node(&n2), line);
+            }
+            // Document-level round-trip.
+            let nodes: Vec<Node> = lines
+                .iter()
+                .map(|l| parse_node_line(l, 1).unwrap())
+                .collect();
+            let doc = serialize_nodes_doc(&nodes);
+            let back = parse_nodes_doc(&doc).unwrap();
+            assert_eq!(serialize_nodes_doc(&back), doc);
+            assert!(doc.ends_with('\n') && !doc.ends_with("\n\n"));
+        }
+
+        #[test]
+        fn store_schema_lines_parse_and_normalize() {
+            // Legacy store form: layer inside attrs, or no layer at all.
+            let n = parse_node_line(
+                r#"{"id":"company:a","type":"company","label":"A","attrs":{"layer":"jurisdictional"}}"#,
+                1,
+            )
+            .unwrap();
+            assert_eq!(n.layer, Layer::Jurisdictional);
+            let n = parse_node_line(r#"{"id":"person:a","type":"person","label":"A"}"#, 1).unwrap();
+            assert_eq!(n.layer, Layer::Human); // absent -> type base
+            // Re-serialization is the canonical form (explicit top-level layer).
+            assert!(serialize_node(&n).contains(r#""layer":"human""#));
+        }
+
+        #[test]
+        fn malformed_lines_fail_cleanly_with_e_codes() {
+            // E_PARSE: not valid JSON at all.
+            let e = parse_node_line(r#"{"id":"person:a","#, 3).unwrap_err();
+            assert_eq!(e.code, E_PARSE);
+            assert_eq!(e.line, 3);
+            // E_SCHEMA: valid JSON, missing label.
+            let e = parse_node_line(r#"{"id":"person:a","type":"person"}"#, 1).unwrap_err();
+            assert_eq!(e.code, E_SCHEMA);
+            // E_SCHEMA: invalid node id (uppercase is not canonical as given).
+            let e = parse_node_line(
+                r#"{"id":"Person:Sean-Jordan","type":"person","label":"S"}"#,
+                1,
+            )
+            .unwrap_err();
+            assert_eq!(e.code, E_SCHEMA);
+            assert!(e.detail.contains("invalid node id 'Person:Sean-Jordan'"));
+            // E_SCHEMA: bad slug.
+            let e = parse_node_line(
+                r#"{"id":"person:","type":"person","label":"S"}"#,
+                1,
+            )
+            .unwrap_err();
+            assert_eq!(e.code, E_SCHEMA);
+            // E_SCHEMA: id/type prefix mismatch.
+            let e = parse_node_line(
+                r#"{"id":"org:acme","type":"person","label":"S"}"#,
+                1,
+            )
+            .unwrap_err();
+            assert_eq!(e.code, E_SCHEMA);
+            assert!(e.detail.contains("does not match type prefix 'person:'"));
+            // E_SCHEMA: unknown field (strict shape).
+            let e = parse_node_line(
+                r#"{"id":"person:a","type":"person","label":"S","zzz":1}"#,
+                1,
+            )
+            .unwrap_err();
+            assert_eq!(e.code, E_SCHEMA);
+            assert!(e.detail.contains("unknown field"));
+            // E_VOCAB: unknown type.
+            let e = parse_node_line(
+                r#"{"id":"alien:x","type":"alien","label":"S"}"#,
+                1,
+            )
+            .unwrap_err();
+            assert_eq!(e.code, E_VOCAB);
+            assert!(e.detail.contains("unknown type 'alien'"));
+            // E_VOCAB: unknown layer (attrs and top-level both strict).
+            for bad in [
+                r#"{"id":"person:a","type":"person","label":"S","attrs":{"layer":"social"}}"#,
+                r#"{"id":"person:a","type":"person","label":"S","layer":"HUMAN"}"#,
+            ] {
+                let e = parse_node_line(bad, 1).unwrap_err();
+                assert_eq!(e.code, E_VOCAB, "for {bad}");
+            }
+            // E_VOCAB: non-string layer.
+            let e = parse_node_line(
+                r#"{"id":"person:a","type":"person","label":"S","attrs":{"layer":7}}"#,
+                1,
+            )
+            .unwrap_err();
+            assert_eq!(e.code, E_VOCAB);
+            assert!(e.detail.contains("expected string"));
+        }
+
+        #[test]
+        fn duplicate_ids_fail_with_e_dup_and_line_number() {
+            let doc = concat!(
+                "{\"id\":\"company:acme\",\"type\":\"company\",\"label\":\"A\"}\n",
+                "\n", // blank line keeps its number
+                "{\"id\":\"company:acme\",\"type\":\"company\",\"label\":\"A2\"}\n",
+            );
+            let e = parse_nodes_doc(doc).unwrap_err();
+            assert_eq!(e.code, E_DUP);
+            assert_eq!(e.line, 3, "blank line 2 must keep its number");
+            assert!(e.detail.contains("duplicate id 'company:acme'"));
+            assert!(e.detail.contains("line 1"));
+        }
+
+        #[test]
+        fn top_level_layer_is_accepted_like_malformed_case_1() {
+            // malformed.jsonl CASE 1 lines carry a top-level "layer" field
+            // (plus "type", per the current schema); the parser must accept
+            // them — dup detection owns that case. (The raw case-1 lines in
+            // the fixture predate the required "type" field and fail
+            // E_SCHEMA under both this parser and store::ingest; the
+            // fixture's E_DUP EXPECT is stale relative to the schema.)
+            let line = r#"{"id":"company:acme","type":"company","layer":"jurisdictional","label":"Acme Corp","attrs":{}}"#;
+            let n = parse_node_line(line, 9).unwrap();
+            assert_eq!(n.id, "company:acme");
+            assert_eq!(n.layer, Layer::Jurisdictional);
+        }
+
+        #[test]
+        fn human_form_matches_the_errors_md_contract() {
+            let e = fail(41, E_DUP, "duplicate id 'acme-corp'").with_file("data/nodes.jsonl");
+            assert_eq!(
+                e.human(),
+                "organeyes: data/nodes.jsonl:41: error[E_DUP]: duplicate id 'acme-corp'"
+            );
+            let e = fail(7, E_PARSE, "expected value at line 1 column 1");
+            assert_eq!(
+                e.human(),
+                "organeyes: <input>:7: error[E_PARSE]: expected value at line 1 column 1"
+            );
+        }
+
+        #[test]
+        fn jsonl_diagnostic_object_matches_the_machine_form() {
+            let e = fail(41, E_DUP, "duplicate id 'acme-corp'").with_file("data/nodes.jsonl");
+            let v: serde_json::Value =
+                serde_json::from_str(&e.jsonl("2026-10-10T19:00:00Z")).unwrap();
+            assert_eq!(v["ts"], "2026-10-10T19:00:00Z");
+            assert_eq!(v["level"], "error");
+            assert_eq!(v["code"], "E_DUP");
+            assert_eq!(v["file"], "data/nodes.jsonl");
+            assert_eq!(v["line"], 41);
+            assert_eq!(v["message"], "duplicate id 'acme-corp'");
+            // file omitted when not file-bound.
+            let v: serde_json::Value =
+                serde_json::from_str(&fail(1, E_PARSE, "x").jsonl("t")).unwrap();
+            assert!(v.get("file").is_none());
+        }
+    }
+}
