@@ -1,3 +1,5 @@
+[Active R&D Lab] — no CI runs on record; active development, expect rough edges.
+
 # OrganEyes
 
 Deterministic organization mapping across four first-class layers. The map asserts
