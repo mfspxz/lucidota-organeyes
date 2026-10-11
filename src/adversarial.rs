@@ -547,14 +547,12 @@ mod tests {
         }
 
         #[test]
-        fn h15_unknown_layer_falls_back_to_type_base() {
-            // DRIFT (documented): A-19/A-12 EXPECT rejection of unknown
-            // layers; the implemented contract falls back to the node
-            // type's base layer deterministically (store.rs). Open contract
-            // question for the operator — not unilaterally changed here
-            // (breaking for seed data carrying free-text layers).
+        fn h15_unknown_layer_rejected() {
+            // RULING 2026-10-10 (coordinator, amends A-12 §3): an explicitly
+            // stated unknown layer is a producer error — ingest REJECTS it.
+            // The old silent-fallback drift is dead; B-05 strict parsing wins.
             let dir = h15_scratch("m3");
-            let s = h15_ingest(
+            let err = h15_ingest(
                 &dir,
                 &[&jnode(
                     "person:jane",
@@ -564,8 +562,12 @@ mod tests {
                 )],
                 &[],
             )
-            .unwrap();
-            assert_eq!(s.node("person:jane").unwrap().layer, Layer::Human);
+            .unwrap_err();
+            let msg = format!("{err:?}");
+            assert!(
+                msg.contains("social") && msg.contains("node line 1"),
+                "expected verbatim-value rejection with line number, got: {msg}"
+            );
             let _ = fs::remove_dir_all(&dir);
         }
 
@@ -645,10 +647,12 @@ mod tests {
         }
 
         #[test]
-        fn h15_null_layer_falls_back() {
-            // Same documented drift as unknown-layer.
+        fn h15_null_layer_rejected() {
+            // RULING 2026-10-10 (coordinator, amends A-12 §3): null is an
+            // explicitly stated, ill-typed value — ingest REJECTS it.
+            // Same as unknown-layer: stated-wrong is a producer error.
             let dir = h15_scratch("m9");
-            let s = h15_ingest(
+            let err = h15_ingest(
                 &dir,
                 &[&jnode(
                     "person:bob",
@@ -658,15 +662,20 @@ mod tests {
                 )],
                 &[],
             )
-            .unwrap();
-            assert_eq!(s.node("person:bob").unwrap().layer, Layer::Human);
+            .unwrap_err();
+            let msg = format!("{err:?}");
+            assert!(
+                msg.contains("node line 1"),
+                "expected rejection with line number, got: {msg}"
+            );
             let _ = fs::remove_dir_all(&dir);
         }
 
         #[test]
         fn h15_missing_layer_uses_type_base() {
-            // Specified behavior (model.rs Layer::base_for): no explicit
-            // layer → the node type maps. Deterministic, documented.
+            // RULING 2026-10-10 (coordinator, amends A-12 §3): absent layer
+            // states nothing — deterministic default via Layer::base_for.
+            // Documented, not silent; the whole seed corpus relies on it.
             let dir = h15_scratch("m10");
             let s =
                 h15_ingest(&dir, &[&jnode("person:alice", "person", "Alice", "")], &[]).unwrap();

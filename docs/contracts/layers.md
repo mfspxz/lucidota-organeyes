@@ -37,6 +37,23 @@ Cross-layer relationships are edges, not dual membership.
   "closest" variant. Unknown stays unknown; the record is rejected, not repaired.
 - Rationale: silent coercion is how a neutral map starts taking sides.
 
+## Ruling 2026-10-10 (coordinator)
+
+Amends A-12 §3 (`missing_layer`). Three verdicts on `layer` parsing:
+
+1. **Unknown layer string — REJECTED.** No change. A stated value outside the enum is a producer error.
+2. **`null` / non-string layer — REJECTED.** No change. Same: explicitly stated, ill-typed.
+3. **Missing `layer` field — `Layer::base_for(node_type)` default RATIFIED.** This supersedes the `missing_layer` parse-error line. The field is absent, not wrong; the implementation assigns the deterministic per-node-type default.
+
+Evidence for (3):
+- `interfaces.md` specifies `base_for` as public API.
+- The entire canonical seed corpus (`known-answer.jsonl`, work order A-18) omits `layer` on all records; a parse error would reject the corpus.
+- `store.rs` (lane B-05) already defaults; a hostile test asserts it.
+
+Principle: a stated wrong value is a producer claim and must be rejected — silent coercion is how a neutral map starts taking sides. An absent field states nothing; the type-based default is documented, deterministic, and not silent. The original `missing_layer` line was aspirational, not load-bearing.
+
+Net: §3 now reads — unknown string: reject; null/non-string: reject; absent: default via `base_for(node_type)`.
+
 ## 4. Contract stability
 
 - The four-variant set is closed for OrganEyes v1. Adding a variant is a
@@ -60,5 +77,5 @@ Cross-layer relationships are edges, not dual membership.
 | `"human "` | parse error `unknown_layer` |
 | `""` | parse error `unknown_layer` |
 | `null` | parse error `invalid_layer_type` |
-| *(absent)* | parse error `missing_layer` |
+| *(absent)* | default → `Layer::base_for(node_type)` (ruling 2026-10-10) |
 | `"social"` | parse error `unknown_layer` |
