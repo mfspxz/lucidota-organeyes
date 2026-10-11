@@ -92,7 +92,9 @@ mod tests {
     fn cot_leak_sniff_flags_think_blocks() {
         assert!(cot_leak_suspected("<think>hmm</think> final answer"));
         assert!(cot_leak_suspected("Chain of thought: first..."));
-        assert!(!cot_leak_suspected("SCORE: 0.8\nVERDICT: supported\nBASIS: x"));
+        assert!(!cot_leak_suspected(
+            "SCORE: 0.8\nVERDICT: supported\nBASIS: x"
+        ));
     }
 
     #[test]
@@ -100,8 +102,7 @@ mod tests {
         let _ = std::fs::remove_file(ledger_path()); // fresh per run
         log_judge_call("test-model", "prompt text", "SCORE: 1.0", "unit test").unwrap();
         let text = std::fs::read_to_string(ledger_path()).unwrap();
-        let v: serde_json::Value =
-            serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
         assert_eq!(v["model"], "test-model");
         assert!(v["prompt_tokens_est"].as_u64().unwrap() > 0);
         assert!(v["output_tokens_est"].as_u64().unwrap() > 0);
@@ -118,8 +119,7 @@ mod tests {
         let _ = std::fs::remove_file(ledger_path());
         log_judge_call("test-model", "p", "", "provider returned nothing").unwrap();
         let text = std::fs::read_to_string(ledger_path()).unwrap();
-        let v: serde_json::Value =
-            serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
         assert_eq!(v["behavior"]["empty"], true);
         assert_eq!(v["behavior"]["clean"], false);
     }

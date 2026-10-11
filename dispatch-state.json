@@ -19,13 +19,24 @@
   "organeyes-a-17-freeze-interfaces",
   "organeyes-a-18-known-answer-fixture",
   "organeyes-a-19-malformed-fixture",
+  "organeyes-a-20-wo-manifest",
+  "organeyes-b-01-node-type",
+  "organeyes-b-02-edge-type",
+  "organeyes-b-03-source-ref-type",
+  "organeyes-b-04-confidence-type",
+  "organeyes-b-05-layer-parser",
+  "organeyes-b-06-relationship-parser",
+  "organeyes-b-07-node-jsonl-parser",
   "organeyes-d-16-exit-code-contract",
   "organeyes-f-01-ledger-format-spec",
+  "organeyes-f-02-finding-record",
   "organeyes-g-01-groq-integration-inspect",
   "organeyes-g-02-groq-credentials-inspect",
   "organeyes-g-03-groq-models-list",
   "organeyes-g-04-groq-model-select",
   "organeyes-g-05-model-selection-evidence",
+  "organeyes-g-06-hypothesis-trait",
+  "organeyes-g-07-brief-trait",
   "organeyes-h-07-schema-docs",
   "organeyes-h-15-adversarial-fixtures",
   "organeyes-h-16-receipt-signature-verify"
@@ -71,6 +82,21 @@
    "organeyes-a-18-known-answer-fixture",
    "organeyes-g-05-model-selection-evidence",
    "organeyes-h-15-adversarial-fixtures"
+  ],
+  "organeyes-w9": [
+   "organeyes-a-20-wo-manifest",
+   "organeyes-b-01-node-type",
+   "organeyes-b-02-edge-type",
+   "organeyes-b-03-source-ref-type",
+   "organeyes-b-04-confidence-type",
+   "organeyes-b-05-layer-parser"
+  ],
+  "organeyes-w10": [
+   "organeyes-b-06-relationship-parser",
+   "organeyes-b-07-node-jsonl-parser",
+   "organeyes-f-02-finding-record",
+   "organeyes-g-06-hypothesis-trait",
+   "organeyes-g-07-brief-trait"
   ]
  }
 }
