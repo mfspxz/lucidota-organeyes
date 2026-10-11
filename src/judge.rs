@@ -298,3 +298,116 @@ mod tests {
         assert!(judge_from_flag("deepseek").is_ok());
     }
 }
+
+// ============================================================================
+// G-07 brief-generation trait (organeyes-w10, lane organeyes-g-07-brief-trait).
+// Work-order-to-lane-brief compilation boundary. This module is additive:
+// nothing above this line is touched. See work-orders/G/07-brief-trait.md.
+// ============================================================================
+
+/// Brief-generation trait: compiles a work order's subject node +
+/// neighborhood into a markdown lane brief.
+///
+/// Provider-agnostic by construction: the signature names no inference
+/// provider, no CLI, no API client, no model id. Implementations may call
+/// a provider internally (behind their own boundary), but callers — and
+/// the deterministic core — only ever see `BriefInput` in and markdown
+/// out. The trait is object-safe: `&dyn BriefGeneration` requires naming
+/// no provider type.
+pub mod brief_gen {
+    use anyhow::Result;
+
+    /// Deterministic input to brief generation: the subject work-order
+    /// node's id plus its assembled neighborhood as (node_id, depth)
+    /// pairs, shallowest first. Plain data — the compiler (caller)
+    /// assembles it from `query::neighborhood` output; the trait never
+    /// fetches its own context.
+    #[derive(Debug, Clone)]
+    pub struct BriefInput {
+        pub node_id: String,
+        pub neighborhood: Vec<(String, usize)>,
+    }
+
+    impl BriefInput {
+        pub fn new(node_id: impl Into<String>, neighborhood: Vec<(String, usize)>) -> Self {
+            BriefInput {
+                node_id: node_id.into(),
+                neighborhood,
+            }
+        }
+    }
+
+    /// Compile a lane brief (markdown) for a work order.
+    ///
+    /// Deterministic implementations must label their output as
+    /// deterministic; AI-backed implementations must label the prose as
+    /// judgment (claims rest on the facts, not on the model), per the
+    /// `Judge` contract above.
+    pub trait BriefGeneration {
+        fn generate_brief(&self, input: &BriefInput) -> Result<String>;
+    }
+
+    /// Guardrail: the trait is usable as a trait object without naming
+    /// any provider type — the provider-agnosticism is structural, not
+    /// by convention.
+    pub fn as_dyn(b: &dyn BriefGeneration) -> &dyn BriefGeneration {
+        b
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn brief_input_new_round_trips() {
+            let i = BriefInput::new("company:acme", vec![("person:boss".to_string(), 1)]);
+            assert_eq!(i.node_id, "company:acme");
+            assert_eq!(i.neighborhood, vec![("person:boss".to_string(), 1)]);
+        }
+    }
+}
+
+/// G-07 done-state tests: `cargo test judge::brief_trait` — the
+/// `BriefGeneration` trait is provider-agnostic: input is node id +
+/// neighborhood, output is a markdown brief, and no inference-provider
+/// type appears in the signature. Delimited module; the sibling
+/// lane's tests are untouched.
+#[cfg(test)]
+mod brief_trait {
+    use super::brief_gen::{as_dyn, BriefGeneration, BriefInput};
+    use anyhow::Result;
+
+    /// A compiler with zero provider involvement — proves the trait can be
+    /// satisfied with no inference provider anywhere in the picture.
+    struct DeterministicCompiler;
+
+    impl BriefGeneration for DeterministicCompiler {
+        fn generate_brief(&self, input: &BriefInput) -> Result<String> {
+            let mut md = format!("# Lane brief: {}\n\n", input.node_id);
+            md.push_str("## Neighborhood\n\n");
+            for (id, depth) in &input.neighborhood {
+                md.push_str(&format!("- depth {depth}: `{id}`\n"));
+            }
+            Ok(md)
+        }
+    }
+
+    #[test]
+    fn brief_trait() {
+        // Usable as a trait object without naming any provider type.
+        let compiler = DeterministicCompiler;
+        let b: &dyn BriefGeneration = as_dyn(&compiler);
+        let input = BriefInput::new(
+            "company:acme",
+            vec![
+                ("person:boss".to_string(), 1),
+                ("product:widget".to_string(), 2),
+            ],
+        );
+        let md = b.generate_brief(&input).unwrap();
+        assert!(md.starts_with("# Lane brief: company:acme"));
+        assert!(md.contains("person:boss"));
+        assert!(md.contains("product:widget"));
+    }
+}
+
