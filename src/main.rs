@@ -15,6 +15,7 @@ mod board;
 mod digest;
 mod finding_log;
 mod judge;
+mod lanked;
 mod model;
 mod query;
 mod store;
@@ -201,6 +202,12 @@ enum Cmd {
         nodes_out: PathBuf,
         #[arg(long)]
         edges_out: PathBuf,
+    },
+    /// Lanked: the sovereign professional-network graph (plugin module).
+    /// Local JSON db, deterministic tie strengths, offline HTML render.
+    Lanked {
+        #[command(subcommand)]
+        cmd: lanked::LankedCmd,
     },
 }
 
@@ -729,6 +736,8 @@ fn main() -> Result<()> {
                 edges_out.display()
             );
         }
+
+        Cmd::Lanked { cmd } => lanked::run(cmd)?,
     }
     Ok(())
 }
