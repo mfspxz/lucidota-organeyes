@@ -61,8 +61,7 @@ impl Judge for NullJudge {
         if total == 0 {
             let s = HypothesisScore {
                 score: -1.0,
-                verdict: "cannot score: no supporting or questioning links in evidence"
-                    .to_string(),
+                verdict: "cannot score: no supporting or questioning links in evidence".to_string(),
                 basis: "evidence block contained no scored relations".to_string(),
                 judge: self.name().to_string(),
             };
@@ -223,7 +222,7 @@ impl Judge for ProviderJudge {
                 basis = v.trim().to_string();
             }
         }
-        if !( -1.0..=1.0).contains(&score) {
+        if !(-1.0..=1.0).contains(&score) {
             score = -1.0;
         }
         if verdict.is_empty() {
@@ -411,3 +410,151 @@ mod brief_trait {
     }
 }
 
+// ============================================================================
+// ============================================================================
+// LANE organeyes-g-06-hypothesis-trait — BEGIN (work order G, OrganEyes RFC-001)
+// Sibling lane organeyes-g-07-brief-trait also writes this file: do NOT
+// reformat, move, or rename anything inside this delimited block.
+// ============================================================================
+/// Provider-agnostic hypothesis-scoring boundary (work order G-06).
+///
+/// The judgment contract, fenced behind this trait: the deterministic core
+/// hands over a hypothesis text plus the IDs of supporting graph edges
+/// (`Edge::id`, stable digest strings) and gets back a score with a
+/// rationale. No provider types, no CLI paths, no model names appear in any
+/// signature — an implementor may be an LLM, a heuristic, or a stub.
+pub mod hypothesis_scoring {
+    use anyhow::Result;
+
+    /// Scored verdict on one hypothesis. `rationale` names the evidence the
+    /// score rests on — a score without a rationale is a vibe, and vibes
+    /// are rejected.
+    #[derive(Debug, Clone)]
+    pub struct ScoredHypothesis {
+        /// 0.0 (refuted) .. 1.0 (established). -1.0 means "cannot score".
+        pub score: f64,
+        pub rationale: String,
+    }
+
+    /// The scoring boundary. Implementations are provider-specific shells;
+    /// the signature is not.
+    pub trait HypothesisScoring {
+        fn name(&self) -> &str;
+
+        /// Score a hypothesis against the given supporting edges.
+        /// `supporting_edges` are edge IDs resolved by the caller from the
+        /// deterministic store — the scorer never fetches its own context.
+        fn score_hypothesis(
+            &self,
+            hypothesis: &str,
+            supporting_edges: &[String],
+        ) -> Result<ScoredHypothesis>;
+    }
+}
+
+#[cfg(test)]
+mod trait_bounds {
+    //! G-06 trait-bound tests. Direct child of `judge` so the work-order
+    //! done-state filter `cargo test judge::trait_bounds` matches exactly.
+    use super::hypothesis_scoring::*;
+    use anyhow::Result;
+
+    /// Deterministic stub: scores on support count alone, refuses to
+    /// invent. Proves the trait carries no provider machinery.
+    struct StubScorer;
+
+    impl HypothesisScoring for StubScorer {
+        fn name(&self) -> &str {
+            "stub (deterministic)"
+        }
+
+        fn score_hypothesis(
+            &self,
+            hypothesis: &str,
+            supporting_edges: &[String],
+        ) -> Result<ScoredHypothesis> {
+            if supporting_edges.is_empty() {
+                return Ok(ScoredHypothesis {
+                    score: -1.0,
+                    rationale: format!(
+                        "cannot score: no supporting edges supplied for '{hypothesis}'"
+                    ),
+                });
+            }
+            Ok(ScoredHypothesis {
+                score: 0.75,
+                rationale: format!(
+                    "stub: {} supporting edges for '{hypothesis}'",
+                    supporting_edges.len()
+                ),
+            })
+        }
+    }
+
+    #[test]
+    fn trait_is_object_safe() {
+        fn assert_object_safe<T: ?Sized + HypothesisScoring>() {}
+        assert_object_safe::<dyn HypothesisScoring>();
+        // And it dyn-dispatches through the trait boundary.
+        let boxed: Box<dyn HypothesisScoring> = Box::new(StubScorer);
+        assert_eq!(boxed.name(), "stub (deterministic)");
+        let out = boxed
+            .score_hypothesis("h", &["edge-01".to_string()])
+            .unwrap();
+        assert!((out.score - 0.75).abs() < 1e-9);
+        assert!(!out.rationale.is_empty());
+    }
+
+    #[test]
+    fn empty_edge_list_cannot_score() {
+        let out = StubScorer.score_hypothesis("h", &[]).unwrap();
+        assert_eq!(out.score, -1.0);
+        assert!(out.rationale.contains("cannot score"));
+    }
+
+    #[test]
+    fn score_range_contract() {
+        let out = StubScorer
+            .score_hypothesis("h", &["edge-01".to_string()])
+            .unwrap();
+        assert!((-1.0..=1.0).contains(&out.score));
+    }
+
+    #[test]
+    fn signature_is_provider_agnostic() {
+        // The trait is provider-agnostic iff its definition mentions no
+        // provider-specific types or model names. Checked against the
+        // file's own text, fenced to the trait definition itself (inside
+        // this lane's delimited block) so doc comments, sibling-lane
+        // code, and this test's own token list cannot fail it.
+        let src = include_str!("judge.rs");
+        let tstart = src
+            .find("pub trait HypothesisScoring {")
+            .expect("trait definition present");
+        let tend = src[tstart..]
+            .find("\n    }")
+            .expect("trait definition closes")
+            + tstart;
+        let trait_src = &src[tstart..tend];
+        // Signature names only plain types.
+        assert!(trait_src.contains("fn name(&self) -> &str;"));
+        assert!(trait_src.contains("supporting_edges: &[String]"));
+        assert!(trait_src.contains("-> Result<ScoredHypothesis>;"));
+        // No provider machinery may appear: no enum, no CLI, no model
+        // names, no `crate::` paths.
+        let banned: &[&str] = &[
+            "Provider", "Groq", "DeepSeek", "Nvidia", "NVIDIA",
+            "cli", "model", "skill", "crate::",
+        ];
+        for token in banned {
+            assert!(
+                !trait_src.contains(token),
+                "provider-specific token '{token}' leaked into the trait definition"
+            );
+        }
+    }
+}
+// LANE organeyes-g-06-hypothesis-trait — END
+// ============================================================================
+
+// ============================================================================
