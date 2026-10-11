@@ -5,7 +5,7 @@
 //! exist. After ingest, the store is a closed, queryable world — the core
 //! never guesses, never fetches, never hallucinates.
 
-use crate::model::{Confidence, Edge, Layer, Node, NodeType, is_relation};
+use crate::model::{Confidence, Edge, Layer, Node, NodeType, RELATIONS};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -38,6 +38,23 @@ pub fn parse_layer(s: &str) -> Result<Layer> {
         "market" => Ok(Layer::Market),
         _ => anyhow::bail!("unknown layer '{}' [E_VOCAB]", s),
     }
+}
+
+/// Strict relationship parser per `docs/contracts/relationships.md` (B-06).
+///
+/// Matching is exact against the closed 26-value vocabulary (`RELATIONS`):
+/// lowercase `snake_case`, no whitespace trimming, no case folding.
+/// Anything else is an `E_VOCAB` parse error — the offending value is
+/// reported verbatim (see relationships.md §5). Returns the canonical
+/// `&'static str` slice, so ingest validates and canonicalizes in one pass.
+/// The vocabulary itself stays the single source of truth in model.rs;
+/// this parser is the store-boundary gate.
+pub fn parse_relationship(s: &str) -> Result<&'static str> {
+    RELATIONS
+        .iter()
+        .find(|&&rel| rel == s)
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("unknown relationship '{s}' [E_VOCAB]"))
 }
 
 impl GraphStore {
@@ -106,15 +123,15 @@ impl GraphStore {
             if line.is_empty() {
                 continue;
             }
-            let edge: Edge = serde_json::from_str(line)
+            let mut edge: Edge = serde_json::from_str(line)
                 .with_context(|| format!("parsing edge line {}", i + 1))?;
-            if !is_relation(&edge.rel) {
-                anyhow::bail!(
-                    "edge line {}: relation '{}' not in controlled vocabulary",
-                    i + 1,
-                    edge.rel
-                );
-            }
+            // B-06: rel validated through the strict relationship parser —
+            // exact match on the closed 26-value vocabulary. Unknown rels
+            // are E_VOCAB ingest errors with the 1-based line number, and
+            // the canonical form is re-canonicalized onto the edge.
+            let rel = parse_relationship(&edge.rel)
+                .with_context(|| format!("edge line {}", i + 1))?;
+            edge.rel = rel.to_string();
             if !store.nodes.contains_key(&edge.from) {
                 anyhow::bail!("edge line {}: unknown endpoint '{}'", i + 1, edge.from);
             }
@@ -303,6 +320,35 @@ impl GraphStore {
         }
         store.resolve_finding_layers();
         store
+    }
+}
+
+/// Work-order done-state gate for B-06: this test sits at module level so
+/// the exact done-state filter `cargo test store::relationship_parse`
+/// resolves to it (a `mod tests` nesting would only match as
+/// `store::tests::relationship_parse`).
+#[cfg(test)]
+#[test]
+fn relationship_parse() {
+    // Every entry in the closed 26-value vocabulary (relationships.md,
+    // seeded from the A-09 graph census) parses to its canonical form.
+    assert_eq!(crate::model::RELATIONS.len(), 26);
+    for &r in crate::model::RELATIONS {
+        assert_eq!(parse_relationship(r).unwrap(), r, "vocab entry {r:?}");
+    }
+    // Matching is exact: whitespace, case, suffixes, separators and the
+    // empty string are all rejected as E_VOCAB, reported verbatim.
+    for bad in [
+        " Owns", "Owns", "OWNS", "owns ", " owns", "owns_x", "", "mindmelds", "invested-in",
+        "hasfinding", "has-finding",
+    ] {
+        let err = parse_relationship(bad).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains(&format!("unknown relationship '{bad}'")),
+            "bad input {bad:?} gave: {msg}"
+        );
+        assert!(msg.contains("[E_VOCAB]"), "bad input {bad:?} gave: {msg}");
     }
 }
 
